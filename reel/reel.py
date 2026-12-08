@@ -1,5 +1,5 @@
 """Dạo quanh thế giới - dựng Reel: khung PNG (Drive, liên kết công khai) + lời đọc edge-tts (tiếng Anh/Việt) + nhạc nền -> MP4 9:16 -> đăng Facebook."""
-import os, sys, json, random, subprocess, asyncio, time
+import os, sys, json, random, subprocess, asyncio, time, re
 import requests
 import edge_tts
 
@@ -155,3 +155,21 @@ if link and kind != 'story':
             if cm.ok: break
     except Exception as e:
         print('Bình luận lỗi:', e)
+
+# 7) đăng cùng video lên YouTube (Shorts) – bỏ qua nếu chưa cài khoá; không đăng bản "Tin" để tránh trùng
+if kind != 'story':
+    try:
+        sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+        import youtube, datetime
+        job = str(P.get('job') or '')
+        spoken = [l for l in lines if l.strip()]
+        if job.startswith('bt_'):
+            d = (datetime.datetime.utcnow() + datetime.timedelta(hours=7)).strftime('%d %b %Y')
+            yt_title = f'World News Bulletin – {d} #Shorts'
+        else:
+            yt_title = (spoken[0] if spoken else P.get('caption', '')).split('\n')[0][:90]
+        desc = '\n\n'.join(x for x in [' '.join(spoken), P.get('caption', ''), ('Source: ' + link) if link else ''] if x)
+        tags = [t.lstrip('#') for t in re.findall(r'#\w+', P.get('caption', ''))] + ['world news', 'news']
+        youtube.upload(out, yt_title, desc, tags)
+    except Exception as e:
+        print('YouTube bỏ qua:', e)

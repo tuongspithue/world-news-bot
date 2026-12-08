@@ -574,3 +574,13 @@ if src:
         log('Bình luận', target, cm.status_code, cm.text[:200])
         if cm.ok:
             break
+
+# đăng cùng video lên YouTube
+try:
+    sys.path.insert(0, HERE)
+    import youtube
+    tags = [t.lstrip('#') for t in re.findall(r'#\w+', S.get('caption', ''))] + ['world news', 'analysis', 'World in Focus']
+    srcs = '\n'.join(f"• {x.get('name') or 'Source'}: {x['url']}" for x in src)
+    youtube.upload(final, S.get('title', 'World in Focus'), (S.get('caption', '') + '\n\nSources:\n' + srcs).strip(), tags)
+except Exception as e:
+    log('YouTube bỏ qua:', e)
