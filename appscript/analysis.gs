@@ -66,7 +66,8 @@ function _analysisPickTopics(trends) {
     'Pick up to 3 topics (best first) that make a strong 2-minute explainer on world affairs, economy, ' +
     'geopolitics, technology, science, climate or major public-interest events.\n' +
     'EXCLUDE: sports results, celebrities, entertainment, lottery, weather of a single city, private persons, ' +
-    'single crimes/accidents, deaths of individuals, anything graphic.\n' +
+    'single crimes/accidents, deaths of individuals, anything graphic, and vague one-word trends you cannot tie to one clear news story.\n' +
+    'The query must name the specific story (people/places/organisations), e.g. "Spain election Vox coalition".\n' +
     'Avoid topics too similar to these recent ones: ' + (recent.join('; ') || '(none)') + '\n\n' + list +
     '\n\nReturn ONLY JSON: {"picks":[{"i":<index>,"query":"<short English Google News search query>","why":"<8 words>"}]}';
   try {
@@ -79,31 +80,45 @@ function _analysisPickTopics(trends) {
   }
 }
 
-// Gom 3–6 bài báo có nội dung đầy đủ cho một chủ đề
+// Gom 3–6 bài báo có nội dung đầy đủ cho một chủ đề (tải song song bằng fetchAll)
 function _analysisSources(t, deadline) {
-  const cand = t.news.slice(0, 6);
-  try {
-    const r = _httpGet(_gnewsUrl(t.query + ' when:2d'), 'application/rss+xml,text/xml,*/*');
+  const cand = [], seenUrl = {};
+  const push = c => { if (c.url && !seenUrl[c.url] && /^https?:\/\//.test(c.url) && !_isGNews(c.url) && !_hostBlocked(c.url)) { seenUrl[c.url] = 1; cand.push(c); } };
+  t.news.slice(0, 8).forEach(push);
+  try {   // Bing News RSS: có link bài gốc trực tiếp
+    const r = _httpGet('https://www.bing.com/news/search?format=rss&q=' + encodeURIComponent(t.query), 'application/rss+xml,text/xml,*/*');
     if (r && r.getResponseCode() === 200) {
-      const items = XmlService.parse(r.getContentText()).getRootElement().getChild('channel').getChildren('item');
-      items.slice(0, 10).forEach(it => cand.push({
-        title: _decodeEnt(it.getChildText('title') || ''), url: it.getChildText('link') || '',
-        source: (it.getChild('source') && it.getChild('source').getText()) || '', image: '',
-      }));
+      const re = /<item>([\s\S]*?)<\/item>/g; let m;
+      const xml = r.getContentText();
+      while ((m = re.exec(xml)) && cand.length < 22) {
+        const l = _decodeEnt((m[1].match(/<link>([\s\S]*?)<\/link>/) || [])[1] || '');
+        const u = (l.match(/[?&]url=([^&]+)/) || [])[1];
+        let real = ''; try { real = u ? decodeURIComponent(u) : l; } catch (e) {}
+        const src = _decodeEnt((m[1].match(/<News:Source>([\s\S]*?)<\/News:Source>/i) || [])[1] || '');
+        const img = _decodeEnt((m[1].match(/<News:Image>([\s\S]*?)<\/News:Image>/i) || [])[1] || '');
+        push({ title: _decodeEnt((m[1].match(/<title>([\s\S]*?)<\/title>/) || [])[1] || ''), url: real, source: src, image: img });
+      }
     }
-  } catch (e) { _log('WARN', 'Phân tích: Google News lỗi ' + String(e.message).substring(0, 60)); }
-  const out = [], hosts = {};
-  for (let i = 0; i < cand.length && out.length < 6 && Date.now() < deadline; i++) {
-    const c = cand[i];
-    const p = _enrichPost({ url: c.url, title: c.title, content: '', image: c.image });
-    const host = String(p.url || '').replace(/^https?:\/\//, '').split('/')[0].replace(/^www\./, '');
-    if (!host || hosts[host] || _isGNews(p.url)) continue;
-    const body = String(p.content || '').trim();
-    if (body.length < 700) continue;
-    hosts[host] = 1;
-    out.push({ name: (c.source || host).substring(0, 60), url: p.url, title: c.title,
-               text: body.substring(0, 3200), image: _imageList(p.image)[0] || c.image || '' });
+  } catch (e) { _log('WARN', 'Phân tích: Bing News lỗi ' + String(e.message).substring(0, 60)); }
+  const ua = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124 Safari/537.36';
+  const reqs = cand.map(c => ({ url: c.url, muteHttpExceptions: true, followRedirects: true,
+    headers: { 'User-Agent': ua, Accept: 'text/html,application/xhtml+xml,*/*', 'Accept-Language': 'en-US,en;q=0.9' } }));
+  let res = [];
+  try { res = UrlFetchApp.fetchAll(reqs); } catch (e) {
+    res = reqs.map(q => { try { return UrlFetchApp.fetch(q.url, q); } catch (x) { return null; } });
   }
+  const out = [], hosts = {};
+  res.forEach((r, i) => {
+    if (!r || out.length >= 6 || r.getResponseCode() !== 200) return;
+    const c = cand[i], host = String(c.url).replace(/^https?:\/\//, '').split('/')[0].replace(/^www\./, '');
+    if (hosts[host]) return;
+    let html = ''; try { html = r.getContentText().substring(0, 400000); } catch (e) { return; }
+    const body = String(_articleText(html) || '').trim();
+    if (body.length < 600) return;
+    let img = ''; try { img = (_articleImages(html, c.url) || [])[0] || ''; } catch (e) {}
+    hosts[host] = 1;
+    out.push({ name: (c.source || host).substring(0, 60), url: c.url, title: c.title, text: body.substring(0, 3200), image: img || c.image || '' });
+  });
   return out;
 }
 
@@ -137,7 +152,7 @@ function _makeAnalysis(publish) {
   const picks = _analysisPickTopics(trends);
   let topic = null, src = [];
   for (let i = 0; i < picks.length && Date.now() < deadline - 90000; i++) {
-    src = _analysisSources(picks[i], Math.min(deadline - 80000, Date.now() + 80000));
+    src = _analysisSources(picks[i], deadline);
     _log('INFO', 'Phân tích: chủ đề "' + picks[i].topic + '" có ' + src.length + ' bài nguồn');
     if (src.length >= 3) { topic = picks[i]; break; }
   }
