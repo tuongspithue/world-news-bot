@@ -1,0 +1,492 @@
+"""Dạo quanh thế giới – video phân tích ~2 phút ("World in Focus").
+
+Nhận kịch bản (JSON) từ Apps Script qua repository_dispatch, rồi:
+  ảnh nền từ các bài báo (Ken Burns) + tiêu đề, phụ đề chạy theo lời + emoji chuyển động
+  + lời đọc tiếng Anh edge-tts + nhạc nền nhỏ -> MP4 9:16 -> đăng Facebook
+  (≤ 89 giây: Reel; dài hơn: video thường) -> bình luận danh sách nguồn.
+payload: job, script (chuỗi JSON), page_id, token_secret, music_folder_id, preview, voice, rate
+"""
+import os, sys, json, math, random, re, subprocess, asyncio, time, io, datetime
+import requests
+from PIL import Image, ImageDraw, ImageFont, ImageFilter
+
+P = json.loads(os.environ.get('PAYLOAD') or '{}')
+S = P.get('script') or {}
+if isinstance(S, str):
+    S = json.loads(S)
+PREVIEW = str(P.get('preview', '')).lower() in ('1', 'true', 'yes')
+OFFLINE = os.environ.get('OFFLINE') == '1'          # thử trên máy: không TTS, không tải mạng
+W, H, FPS = 1080, 1920, 24
+OUT = os.environ.get('OUT_DIR', '/tmp/analysis'); os.makedirs(OUT, exist_ok=True)
+HERE = os.path.dirname(os.path.abspath(__file__))
+FONT = lambda name, size: ImageFont.truetype(os.path.join(HERE, 'fonts', name + '.ttf'), size)
+ACC = (255, 210, 63)          # vàng nhấn
+ACC2 = (0, 200, 255)          # xanh phụ
+INK = (12, 16, 28)
+UA = {'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124 Safari/537.36'}
+VOICE = P.get('voice') or 'en-US-AndrewNeural'
+RATE = P.get('rate') or '+5%'
+rnd = random.Random(str(P.get('job') or 'x'))
+
+
+def log(*a):
+    print(*a, flush=True)
+
+
+def dur(path):
+    return float(subprocess.check_output(['ffprobe', '-v', 'error', '-show_entries', 'format=duration',
+                                          '-of', 'csv=p=0', path]).decode().strip())
+
+
+# ───────────────────────── 1) đoạn kịch bản ─────────────────────────
+segs = []
+hook = S.get('hook') or {}
+segs.append({'kind': 'hook', 'say': hook.get('say', ''), 'show': hook.get('show') or S.get('title', ''),
+             'emoji': hook.get('emoji') or ['🌍'], 'img': hook.get('img', 0), 'label': 'TODAY\'S BIG STORY'})
+for p in S.get('parts') or []:
+    segs.append({'kind': 'part', 'say': p.get('say', ''), 'show': p.get('show', ''), 'emoji': p.get('emoji') or [],
+                 'img': p.get('img'), 'label': (p.get('label') or '').upper()})
+out_ = S.get('outro') or {}
+segs.append({'kind': 'outro', 'say': out_.get('say', ''), 'show': out_.get('show', ''),
+             'emoji': out_.get('emoji') or ['💬'], 'img': out_.get('img'), 'label': 'YOUR TAKE'})
+segs = [s for s in segs if s['say'].strip()]
+if len(segs) < 3:
+    sys.exit('Kịch bản quá ngắn')
+NPART = sum(1 for s in segs if s['kind'] == 'part')
+
+
+# ───────────────────────── 2) lời đọc + mốc từng từ ─────────────────────────
+async def tts(text, path):
+    import edge_tts
+    words = []
+    c = edge_tts.Communicate(text, VOICE, rate=RATE, boundary='WordBoundary')
+    with open(path, 'wb') as f:
+        async for ch in c.stream():
+            if ch['type'] == 'audio':
+                f.write(ch['data'])
+            elif ch['type'] == 'WordBoundary':
+                words.append((ch['offset'] / 1e7, (ch['offset'] + ch['duration']) / 1e7, ch['text']))
+    return words
+
+
+def fake_tts(text, path):
+    ws = text.split(); t, words = 0.15, []
+    for w in ws:
+        d = 0.18 + 0.045 * len(w); words.append((t, t + d, w)); t += d + 0.05
+    subprocess.check_call(['ffmpeg', '-y', '-loglevel', 'error', '-f', 'lavfi', '-i', 'anullsrc=r=24000:cl=mono',
+                           '-t', f'{t + 0.2:.2f}', path])
+    return words
+
+
+for i, s in enumerate(segs):
+    a = f'{OUT}/a{i:02d}.mp3'
+    words = None
+    for k in range(3):
+        try:
+            words = fake_tts(s['say'], a) if OFFLINE else asyncio.run(tts(s['say'], a))
+            if os.path.getsize(a) > 1000 or OFFLINE:
+                break
+        except Exception as e:
+            log('TTS lỗi', i, k, e); time.sleep(3)
+    if words is None or (not OFFLINE and os.path.getsize(a) < 1000):
+        sys.exit('Không tạo được lời đọc đoạn ' + str(i))
+    d = dur(a)
+    if not words:                                  # không có mốc từ: chia đều theo độ dài
+        ws = s['say'].split(); tot = sum(len(w) + 2 for w in ws); t = 0
+        for w in ws:
+            dd = d * (len(w) + 2) / tot; words.append((t, t + dd, w)); t += dd
+    s.update(audio=a, words=words, dur=d + (0.55 if s['kind'] == 'hook' else 0.3))
+TOTAL = sum(s['dur'] for s in segs)
+t0 = 0
+for s in segs:
+    s['t0'] = t0; t0 += s['dur']
+log('Tổng thời lượng', round(TOTAL, 1), 's; giọng', VOICE, RATE, '; đoạn', len(segs))
+
+
+# ───────────────────────── 3) ảnh nền ─────────────────────────
+def get_img(url):
+    if OFFLINE and os.path.exists(url):
+        return Image.open(url).convert('RGB')
+    r = requests.get(url, headers=UA, timeout=30); r.raise_for_status()
+    im = Image.open(io.BytesIO(r.content)).convert('RGB')
+    if im.width < 400 or im.height < 250:
+        raise ValueError('ảnh quá nhỏ')
+    return im
+
+
+IMGS = []
+for it in (S.get('images') or [])[:8]:
+    try:
+        IMGS.append((get_img(it['url']), (it.get('credit') or '').strip()))
+    except Exception as e:
+        log('Ảnh lỗi', it.get('url'), e)
+log('Ảnh nền dùng được:', len(IMGS))
+
+
+def cover(im, w, h):
+    sc = max(w / im.width, h / im.height)
+    im = im.resize((max(w, int(im.width * sc + 1)), max(h, int(im.height * sc + 1))), Image.LANCZOS)
+    x, y = (im.width - w) // 2, (im.height - h) // 2
+    return im.crop((x, y, x + w, y + h))
+
+
+BW, BH = int(W * 1.16), int(H * 1.16)
+
+
+def make_bg(idx):
+    """Ảnh nền đã phóng to sẵn (để zoom/trôi), nền mờ + ảnh rõ ở nửa trên."""
+    if not IMGS:
+        g = Image.new('RGB', (BW, BH), INK); d = ImageDraw.Draw(g)
+        for y in range(BH):
+            k = y / BH
+            d.line([(0, y), (BW, y)], fill=(int(20 + 40 * k), int(24 + 10 * k), int(60 + 70 * (1 - k))))
+        return g, ''
+    im, credit = IMGS[idx % len(IMGS)]
+    blur = cover(im, BW, BH).filter(ImageFilter.GaussianBlur(28))
+    sharp = cover(im, BW, int(BH * 0.62))
+    blur.paste(sharp, (0, int(BH * 0.06)))
+    return blur, credit
+
+
+# lớp phủ tối dần xuống dưới để chữ dễ đọc
+SHADE = Image.new('RGBA', (W, H)); _d = ImageDraw.Draw(SHADE)
+for y in range(H):
+    k = y / H
+    a = int(95 + 70 * max(0, (0.35 - k) / 0.35)) if k < 0.35 else int(95 + 150 * min(1, (k - 0.35) / 0.25))
+    _d.line([(0, y), (W, y)], fill=(6, 9, 18, min(a, 235)))
+
+
+# ───────────────────────── 4) chữ ─────────────────────────
+F_TITLE = FONT('Poppins-ExtraBold', 82)
+F_HOOK = FONT('Poppins-ExtraBold', 96)
+F_SUB = FONT('Poppins-Bold', 50)
+F_LABEL = FONT('Poppins-Bold', 34)
+F_SMALL = FONT('Poppins-Medium', 28)
+F_BRAND = FONT('Poppins-ExtraBold', 34)
+
+
+def wrap_rich(text, font, maxw):
+    """Tách dòng; *từ* được tô vàng. Trả về [[(từ, nhấn)], ...]."""
+    toks, hl = [], False
+    for part in re.split(r'(\*)', text):
+        if part == '*':
+            hl = not hl; continue
+        for w in part.split():
+            if toks and re.fullmatch(r'[.,;:!?…)”"\']+', w):
+                toks[-1] = (toks[-1][0] + w, toks[-1][1])
+            else:
+                toks.append((w, hl))
+    lines, cur, cw = [], [], 0
+    sp = font.getlength(' ')
+    for w, h in toks:
+        lw = font.getlength(w)
+        if cur and cw + sp + lw > maxw:
+            lines.append(cur); cur, cw = [], 0
+        cw += (sp if cur else 0) + lw; cur.append((w, h))
+    if cur:
+        lines.append(cur)
+    return lines
+
+
+def text_block(text, font, maxw, align='left', color=(255, 255, 255), shadow=True, lh=1.12):
+    lines = wrap_rich(text, font, maxw)
+    asc, desc = font.getmetrics(); lhpx = int((asc + desc) * lh)
+    img = Image.new('RGBA', (maxw + 20, lhpx * len(lines) + 20)); d = ImageDraw.Draw(img)
+    sp = font.getlength(' ')
+    for li, ln in enumerate(lines):
+        lw = sum(font.getlength(w) for w, _ in ln) + sp * (len(ln) - 1)
+        x = 10 + ((maxw - lw) / 2 if align == 'center' else 0); y = 10 + li * lhpx
+        for w, h in ln:
+            if shadow:
+                d.text((x + 4, y + 5), w, font=font, fill=(0, 0, 0, 170))
+            d.text((x, y), w, font=font, fill=ACC if h else color)
+            x += font.getlength(w) + sp
+    return img
+
+
+def pill(text, font, bg, fg, padx=22, pady=10):
+    w = int(font.getlength(text)) + padx * 2; asc, desc = font.getmetrics(); h = asc + desc + pady * 2
+    im = Image.new('RGBA', (w, h)); d = ImageDraw.Draw(im)
+    d.rounded_rectangle([0, 0, w - 1, h - 1], radius=h // 2, fill=bg)
+    d.text((padx, pady - 2), text, font=font, fill=fg)
+    return im
+
+
+# ───────────────────────── 5) emoji ─────────────────────────
+_emo_cache = {}
+
+
+def emoji_img(ch, size):
+    key = (ch, size)
+    if key in _emo_cache:
+        return _emo_cache[key]
+    im = None
+    cps = [f'{ord(c):x}' for c in ch]
+    names = ['-'.join(cps), '-'.join(c for c in cps if c != 'fe0f')]
+    if os.environ.get('NO_EMOJI') != '1':
+        import cairosvg
+        for nm in dict.fromkeys(names):
+            for base in ('https://raw.githubusercontent.com/jdecked/twemoji/main/assets/svg/',
+                         'https://cdn.jsdelivr.net/gh/jdecked/twemoji@latest/assets/svg/'):
+                try:
+                    r = requests.get(base + nm + '.svg', timeout=20)
+                    if r.ok and b'<svg' in r.content[:300]:
+                        png = cairosvg.svg2png(bytestring=r.content, output_width=size, output_height=size)
+                        im = Image.open(io.BytesIO(png)).convert('RGBA'); break
+                except Exception as e:
+                    log('emoji lỗi', ch, e)
+            if im:
+                break
+    if im is None:                                   # dự phòng: vòng tròn màu
+        im = Image.new('RGBA', (size, size)); d = ImageDraw.Draw(im)
+        d.ellipse([4, 4, size - 4, size - 4], fill=ACC + (235,))
+    _emo_cache[key] = im
+    return im
+
+
+def ease_out_back(x):
+    c1 = 1.70158; c3 = c1 + 1
+    return 1 + c3 * (x - 1) ** 3 + c1 * (x - 1) ** 2
+
+
+SLOTS = [(150, 330), (900, 300), (860, 760), (190, 820), (540, 240)]
+
+
+def plan_emojis(s, si):
+    em = [e for e in (s['emoji'] or []) if e][:3]
+    spots = SLOTS[:]; rnd.shuffle(spots)
+    plan = []
+    for k, e in enumerate(em):
+        x, y = spots[k]
+        size = 210 if s['kind'] == 'hook' else rnd.choice([150, 170, 190])
+        plan.append({'e': e, 'x': x, 'y': y, 'size': size, 'delay': 0.25 + 0.55 * k + rnd.random() * 0.2,
+                     'fx': rnd.choice(['bob', 'wiggle', 'pulse', 'float']), 'ph': rnd.random() * 6.28})
+    return plan
+
+
+def draw_emojis(frame, plan, t):
+    for p in plan:
+        lt = t - p['delay']
+        if lt < 0:
+            continue
+        pop = ease_out_back(min(1, lt / 0.45))
+        sc, ang, dx, dy = pop, 0, 0, 0
+        w = lt * 2 * math.pi
+        if p['fx'] == 'bob':
+            dy = 18 * math.sin(w * 0.9 + p['ph'])
+        elif p['fx'] == 'wiggle':
+            ang = 12 * math.sin(w * 1.4 + p['ph'])
+        elif p['fx'] == 'pulse':
+            sc *= 1 + 0.08 * math.sin(w * 1.6 + p['ph'])
+        else:
+            dy = -12 * lt; dx = 10 * math.sin(w * 0.6 + p['ph'])
+        size = max(8, int(p['size'] * sc))
+        im = emoji_img(p['e'], p['size'])
+        im = im.resize((size, size), Image.BILINEAR)
+        if ang:
+            im = im.rotate(ang, resample=Image.BILINEAR, expand=True)
+        frame.alpha_composite(im, (int(p['x'] + dx - im.width / 2), int(p['y'] + dy - im.height / 2)))
+
+
+# ───────────────────────── 6) dựng sẵn lớp tĩnh của từng đoạn ─────────────────────────
+TOPIC = (S.get('topic') or '').upper()[:42]
+DATE = datetime.datetime.utcnow() + datetime.timedelta(hours=7)
+BRAND = pill('WORLD IN FOCUS', F_BRAND, ACC + (255,), INK)
+DATE_PILL = pill(DATE.strftime('%d %b %Y').upper(), F_SMALL, (255, 255, 255, 40), (255, 255, 255, 235))
+
+pidx = 0
+for si, s in enumerate(segs):
+    bg, credit = make_bg(s['img'] if isinstance(s['img'], int) else si)
+    s['bg'] = bg
+    s['zoom_in'] = si % 2 == 0
+    s['pan'] = rnd.choice([-1, 1])
+    st = Image.new('RGBA', (W, H))
+    st.alpha_composite(SHADE)
+    st.alpha_composite(BRAND, (54, 74))
+    st.alpha_composite(DATE_PILL, (W - 54 - DATE_PILL.width, 80))
+    if TOPIC and s['kind'] != 'hook':
+        st.alpha_composite(text_block(TOPIC, F_SMALL, 960, color=(220, 228, 240), shadow=False), (44, 150))
+    if credit:
+        st.alpha_composite(text_block('Photo: ' + credit[:40], F_SMALL, 700, color=(200, 205, 215), shadow=False),
+                           (44, H - 96))
+    if s['kind'] == 'part':
+        pidx += 1
+        lab = pill(f'{pidx}/{NPART}  ' + (s['label'] or 'KEY POINT')[:28], F_LABEL, ACC2 + (255,), INK)
+        s['label_img'] = lab
+        s['title_img'] = text_block(s['show'], F_TITLE, 960)
+        s['title_y'] = 1030
+    elif s['kind'] == 'hook':
+        s['label_img'] = pill(s['label'], F_LABEL, (255, 80, 80, 255), (255, 255, 255))
+        s['title_img'] = text_block(s['show'], F_HOOK, 960, align='center')
+        s['title_y'] = 980
+    else:
+        s['label_img'] = pill(s['label'], F_LABEL, ACC + (255,), INK)
+        s['title_img'] = text_block(s['show'], F_TITLE, 960, align='center')
+        s['title_y'] = 900
+        st.alpha_composite(text_block('Sources in the first comment  ·  Follow for a daily world briefing',
+                                      F_SMALL, 960, align='center', color=(230, 235, 245)), (50, 1430))
+    s['static'] = st
+    s['emo'] = plan_emojis(s, si)
+    # phụ đề: nhóm 3–5 từ theo mốc thời gian lời đọc
+    grp, cur = [], []
+    for w in s['words']:
+        cur.append(w)
+        if len(cur) >= 5 or (len(cur) >= 3 and re.search(r'[.,;:!?]$', w[2])):
+            grp.append(cur); cur = []
+    if cur:
+        grp.append(cur)
+    s['subs'] = grp
+    s['subcache'] = {}
+log('Đã dựng lớp tĩnh')
+
+
+def sub_img(s, gi, wi):
+    key = (gi, wi)
+    if key in s['subcache']:
+        return s['subcache'][key]
+    grp = s['subs'][gi]
+    text = ' '.join(('*' + w[2] + '*') if k == wi else w[2] for k, w in enumerate(grp))
+    tb = text_block(text, F_SUB, 940, align='center', shadow=False)
+    box = Image.new('RGBA', (tb.width + 40, tb.height + 16)); d = ImageDraw.Draw(box)
+    d.rounded_rectangle([0, 0, box.width - 1, box.height - 1], radius=26, fill=(0, 0, 0, 165))
+    box.alpha_composite(tb, (20, 8))
+    s['subcache'][key] = box
+    return box
+
+
+# ───────────────────────── 7) dựng khung hình ─────────────────────────
+vid = f'{OUT}/video.mp4'
+enc = subprocess.Popen(['ffmpeg', '-y', '-loglevel', 'error', '-f', 'rawvideo', '-pix_fmt', 'rgb24', '-s', f'{W}x{H}',
+                        '-r', str(FPS), '-i', '-', '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '21',
+                        '-pix_fmt', 'yuv420p', vid], stdin=subprocess.PIPE)
+NF = int(TOTAL * FPS)
+si = 0
+t_start = time.time()
+thumb = None
+for fi in range(NF):
+    t = fi / FPS
+    while si < len(segs) - 1 and t >= segs[si + 1]['t0']:
+        si += 1
+    s = segs[si]; lt = t - s['t0']; k = min(1, lt / s['dur'])
+    z = 1.0 + 0.14 * (k if s['zoom_in'] else 1 - k)
+    cw, ch = int(BW / z), int(BH / z)
+    cx = (BW - cw) / 2 + s['pan'] * (BW - cw) / 2 * (k - 0.5)
+    cy = (BH - ch) / 2
+    frame = s['bg'].crop((int(cx), int(cy), int(cx) + cw, int(cy) + ch)).resize((W, H), Image.BILINEAR).convert('RGBA')
+    frame.alpha_composite(s['static'])
+    # nhãn + tiêu đề: trượt lên, hiện dần
+    a = min(1, lt / 0.4); off = int(60 * (1 - ease_out_back(a))) if a < 1 else 0
+    lab, ti = s['label_img'], s['title_img']
+    ly = s['title_y'] - lab.height - 22
+    lx = (W - lab.width) // 2 if s['kind'] != 'part' else 54
+    tx = (W - ti.width) // 2 if s['kind'] != 'part' else 44
+    if a < 1:
+        lab = lab.copy(); lab.putalpha(lab.getchannel('A').point(lambda v: int(v * a)))
+        ti = ti.copy(); ti.putalpha(ti.getchannel('A').point(lambda v: int(v * a)))
+    frame.alpha_composite(lab, (lx, ly + off))
+    frame.alpha_composite(ti, (tx, s['title_y'] + off))
+    draw_emojis(frame, s['emo'], lt)
+    # phụ đề theo từ đang đọc
+    if s['kind'] != 'outro':
+        for gi, grp in enumerate(s['subs']):
+            if grp[0][0] - 0.05 <= lt <= (s['subs'][gi + 1][0][0] if gi + 1 < len(s['subs']) else s['dur']):
+                wi = 0
+                for k2, w in enumerate(grp):
+                    if lt >= w[0]:
+                        wi = k2
+                b = sub_img(s, gi, wi)
+                frame.alpha_composite(b, ((W - b.width) // 2, 1600 - b.height // 2))
+                break
+    # thanh tiến độ
+    d = ImageDraw.Draw(frame)
+    d.rounded_rectangle([54, 40, W - 54, 48], radius=4, fill=(255, 255, 255, 70))
+    d.rounded_rectangle([54, 40, 54 + int((W - 108) * t / TOTAL), 48], radius=4, fill=ACC + (255,))
+    rgb = frame.convert('RGB')
+    if s['kind'] == 'hook' and thumb is None and lt > 1.6:
+        thumb = rgb.copy(); thumb.save(f'{OUT}/thumb.jpg', quality=90)
+    enc.stdin.write(rgb.tobytes())
+    if fi % (FPS * 15) == 0:
+        log(f'  khung {fi}/{NF} ({time.time() - t_start:.0f}s)')
+enc.stdin.close(); enc.wait()
+if enc.returncode:
+    sys.exit('ffmpeg dựng hình lỗi')
+log('Dựng hình xong', round(time.time() - t_start), 's')
+
+# ───────────────────────── 8) âm thanh ─────────────────────────
+music = None
+if P.get('music_folder_id') and not OFFLINE:
+    fid = str(P['music_folder_id']).strip()
+    for u in (f'https://drive.usercontent.google.com/download?id={fid}&export=download&confirm=t',
+              f'https://drive.google.com/uc?export=download&id={fid}&confirm=t'):
+        try:
+            r = requests.get(u, timeout=120)
+            if r.ok and len(r.content) > 50000 and not r.content[:20].lstrip().lower().startswith((b'<!doctype', b'<html')):
+                music = f'{OUT}/music.mp3'; open(music, 'wb').write(r.content); break
+        except Exception as e:
+            log('Nhạc lỗi', e)
+cmd = ['ffmpeg', '-y', '-loglevel', 'error', '-i', vid]
+filt, labels = [], []
+for i, s in enumerate(segs):
+    cmd += ['-i', s['audio']]
+    ms = int((s['t0'] + (0.35 if s['kind'] == 'hook' else 0.12)) * 1000)
+    filt.append(f'[{i + 1}:a]aresample=44100,adelay={ms}|{ms},volume=1.5[v{i}]'); labels.append(f'[v{i}]')
+if music:
+    mi = len(segs) + 1
+    cmd += ['-stream_loop', '-1', '-i', music]
+    filt.append(f'[{mi}:a]aresample=44100,volume=0.10,atrim=0:{TOTAL:.2f},afade=t=out:st={TOTAL - 2.5:.2f}:d=2.5[bg]')
+    labels.append('[bg]')
+filt.append(''.join(labels) + f'amix=inputs={len(labels)}:duration=longest:normalize=0,atrim=0:{TOTAL:.2f}[aout]')
+final = f'{OUT}/final.mp4'
+cmd += ['-filter_complex', ';'.join(filt), '-map', '0:v', '-map', '[aout]', '-c:v', 'copy', '-c:a', 'aac',
+        '-b:a', '160k', '-movflags', '+faststart', final]
+subprocess.check_call(cmd)
+log('Video:', final, round(dur(final), 1), 's', os.path.getsize(final) // 1024, 'KB')
+
+if PREVIEW or OFFLINE:
+    log('Chế độ xem trước: không đăng.')
+    sys.exit(0)
+
+# ───────────────────────── 9) đăng Facebook ─────────────────────────
+PAGE_ID = str(P['page_id']); TOKEN = os.environ.get(P.get('token_secret') or '', '')
+if not TOKEN:
+    sys.exit('Không có token Trang')
+GV = 'https://graph.facebook.com/v23.0'
+cap = (S.get('title', '') + '\n\n' + S.get('caption', '')).strip()[:2200]
+length = dur(final)
+post_id = vid_id = None
+if length <= 89:
+    r = requests.post(f'{GV}/{PAGE_ID}/video_reels', data={'upload_phase': 'start', 'access_token': TOKEN}, timeout=60)
+    r.raise_for_status(); vid_id, up = r.json()['video_id'], r.json()['upload_url']
+    with open(final, 'rb') as fh:
+        u = requests.post(up, headers={'Authorization': 'OAuth ' + TOKEN, 'offset': '0',
+                                       'file_size': str(os.path.getsize(final))}, data=fh, timeout=600)
+    u.raise_for_status()
+    f = requests.post(f'{GV}/{PAGE_ID}/video_reels', data={'upload_phase': 'finish', 'video_id': vid_id,
+                      'access_token': TOKEN, 'video_state': 'PUBLISHED', 'description': cap}, timeout=120)
+    log(f.status_code, f.text[:300]); f.raise_for_status(); post_id = f.json().get('post_id')
+else:
+    files = {'source': open(final, 'rb')}
+    if thumb is not None:
+        files['thumb'] = open(f'{OUT}/thumb.jpg', 'rb')
+    f = requests.post(f'https://graph-video.facebook.com/v23.0/{PAGE_ID}/videos', files=files,
+                      data={'access_token': TOKEN, 'title': S.get('title', '')[:250], 'description': cap,
+                            'published': 'true'}, timeout=900)
+    log(f.status_code, f.text[:300]); f.raise_for_status(); vid_id = f.json().get('id')
+for _ in range(18):
+    st = requests.get(f'{GV}/{vid_id}', params={'fields': 'status,permalink_url', 'access_token': TOKEN}, timeout=30).json()
+    log(st)
+    if (st.get('status') or {}).get('video_status') in ('ready', 'error'):
+        break
+    time.sleep(10)
+
+# nguồn ở bình luận đầu tiên
+src = [x for x in (S.get('sources') or []) if x.get('url')][:8]
+if src:
+    msg = '📚 Sources:\n' + '\n'.join(f"• {x.get('name') or 'Source'}: {x['url']}" for x in src)
+    for target in dict.fromkeys([post_id, f'{PAGE_ID}_{vid_id}', vid_id]):
+        if not target:
+            continue
+        cm = requests.post(f'{GV}/{target}/comments', data={'message': msg, 'access_token': TOKEN}, timeout=60)
+        log('Bình luận', target, cm.status_code, cm.text[:200])
+        if cm.ok:
+            break
