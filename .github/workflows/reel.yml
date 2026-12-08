@@ -11,7 +11,14 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with: { python-version: '3.11', cache: pip, cache-dependency-path: reel/requirements.txt }
-      - run: sudo apt-get install -y --no-install-recommends ffmpeg fonts-dejavu-core
+      - name: Install ffmpeg
+        timeout-minutes: 12
+        run: |
+          for i in 1 2 3; do
+            timeout 180 sudo apt-get install -y --no-install-recommends ffmpeg fonts-dejavu-core && break
+            echo "apt chậm/lỗi, thử lại ($i)"; sudo apt-get update -o Acquire::Retries=3 || true
+          done
+          ffmpeg -version | head -1
       - run: pip install -r reel/requirements.txt
       - name: Build and publish
         env:
