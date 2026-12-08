@@ -173,8 +173,13 @@ F_SMALL = FONT('Poppins-Medium', 28)
 F_BRAND = FONT('Poppins-ExtraBold', 34)
 
 
+_FIX = str.maketrans({'\u2010': '-', '\u2011': '-', '\u2012': '-', '\u2013': '–', '\u2015': '—', '\u00a0': ' ',
+                      '\u202f': ' ', '\u2009': ' ', '\u200b': '', '\u2060': ''})
+
+
 def wrap_rich(text, font, maxw):
     """Tách dòng; *từ* được tô vàng. Trả về [[(từ, nhấn)], ...]."""
+    text = str(text).translate(_FIX)
     toks, hl = [], False
     for part in re.split(r'(\*)', text):
         if part == '*':

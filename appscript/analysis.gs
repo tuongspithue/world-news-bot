@@ -130,7 +130,7 @@ function _analysisPrompt(t, src, fix) {
     '- Neutral and fair: no opinions of your own, no loaded words, present each side as the sources do.\n' +
     '- Analysis = explain what happened, the background, why it matters and what to watch next — all drawn from the sources.\n' +
     '- Spoken, vivid, conversational English; short sentences; no emoji or hashtags inside "say".\n' +
-    '- Total spoken words (hook + parts + outro) 330-370 (about 2 minutes). 7 to 9 parts, each "say" 2-3 sentences.\n' +
+    '- Total spoken words (hook + parts + outro) 300-340 (about 2 minutes). 7 to 8 parts, each "say" 2-3 sentences.\n' +
     '- hook.say: 1-2 sentences that open a curiosity gap and state the stakes (true, not clickbait).\n' +
     '- title: an intriguing, accurate question or statement, max 70 characters.\n' +
     '- show: on-screen headline for that part, max 8 words, wrap 1-2 key words in *asterisks* to highlight.\n' +
