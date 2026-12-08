@@ -311,7 +311,7 @@ try:
     if os.path.exists(_hp) and str(P.get('host', '1')) != '0':
         _src = np.array(Image.open(_hp).convert('RGB'))
         _H, _W = _src.shape[:2]
-        _MX, _MY = 795.0, 510.0                    # khe giữa hai môi trong host.jpg (1220×1440)
+        _MX, _MY = 424.0, 510.0                    # khe giữa hai môi trong host.jpg (1220×1440, ảnh đã lật ngang)
         _yy, _xx = np.mgrid[0:_H, 0:_W].astype(np.float32)
         _hw = np.clip(62 + (_yy - _MY) * 0.9, 62, 160)
         _wx = np.clip(1 - ((_xx - _MX) / _hw) ** 2, 0, 1)
