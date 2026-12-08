@@ -257,7 +257,7 @@ def ease_out_back(x):
     return 1 + c3 * (x - 1) ** 3 + c1 * (x - 1) ** 2
 
 
-SLOTS = [(150, 330), (900, 300), (860, 760), (190, 820), (540, 240)]
+SLOTS = [(150, 300), (900, 280), (880, 610), (190, 630), (540, 230)]
 
 
 def plan_emojis(s, si):
@@ -296,6 +296,59 @@ def draw_emojis(frame, plan, t):
         frame.alpha_composite(im, (int(p['x'] + dx - im.width / 2), int(p['y'] + dy - im.height / 2)))
 
 
+
+# ───────────────────────── 5b) người dẫn ở góc: ảnh thầy (đầu → giữa ngực-bụng), miệng mấp máy khi có lời ─────────────────────────
+HOST = None
+CW = 300                                   # bề ngang ô người dẫn trên video
+try:
+    import numpy as np, cv2
+    _hp = os.path.join(HERE, 'host.jpg')
+    if os.path.exists(_hp) and str(P.get('host', '1')) != '0':
+        _src = np.array(Image.open(_hp).convert('RGB'))
+        _H, _W = _src.shape[:2]
+        _MX, _MY = 795.0, 510.0                    # khe giữa hai môi trong host.jpg (1220×1440)
+        _yy, _xx = np.mgrid[0:_H, 0:_W].astype(np.float32)
+        _hw = np.clip(62 + (_yy - _MY) * 0.9, 62, 160)
+        _wx = np.clip(1 - ((_xx - _MX) / _hw) ** 2, 0, 1)
+        _wy = np.where(_yy < _MY, 0, np.clip(1 - (_yy - _MY) / 190.0, 0, 1))
+        _ramp = np.clip((_yy - _MY + 2) / 6.0, 0, 1)
+        _base = (_wx * _wy * _ramp).astype(np.float32)
+        CH = int(CW * _H / _W)
+        _m4 = Image.new('L', (CW * 4, CH * 4), 0)
+        ImageDraw.Draw(_m4).rounded_rectangle([0, 0, CW * 4 - 1, CH * 4 - 1], radius=26 * 4, fill=255)
+        _mask = _m4.resize((CW, CH), Image.LANCZOS)
+        HOST = []
+        for lv in range(7):
+            o = lv / 6; d = o * 20.0
+            out = cv2.remap(_src, _xx, _yy - d * _base, cv2.INTER_LINEAR, borderMode=cv2.BORDER_REFLECT)
+            pil = Image.fromarray(out)
+            if d > 1:
+                m = Image.new('L', (_W, _H), 0)
+                w = 30 + 8 * o
+                ImageDraw.Draw(m).ellipse([_MX - w, _MY - 1, _MX + w, _MY + d], fill=200)
+                pil = Image.composite(Image.new('RGB', (_W, _H), (70, 30, 32)), pil, m.filter(ImageFilter.GaussianBlur(3)))
+            card = pil.resize((CW, CH), Image.LANCZOS).convert('RGBA'); card.putalpha(_mask)
+            tile = Image.new('RGBA', (CW + 24, CH + 24))
+            dd = ImageDraw.Draw(tile)
+            dd.rounded_rectangle([6, 10, CW + 22, CH + 24], radius=32, fill=(0, 0, 0, 110))      # bóng
+            dd.rounded_rectangle([0, 0, CW + 11, CH + 11], radius=31, fill=ACC + (255,))         # viền vàng
+            tile.alpha_composite(card, (6, 6))
+            HOST.append(tile)
+        log('Đã dựng ô người dẫn', CW, 'x', CH)
+except Exception as e:
+    log('Không dựng được người dẫn:', e); HOST = None
+
+
+def mouth_level(s, lt, prev):
+    """Độ mở miệng 0..1: chỉ mấp máy khi đang có lời (theo mốc từng từ), không khớp khẩu hình."""
+    la = lt - (0.35 if s['kind'] == 'hook' else 0.12)
+    talking = any(w[0] - 0.03 <= la <= w[1] + 0.03 for w in s['words'])
+    if talking:
+        tgt = 0.25 + 0.75 * abs(math.sin(2 * math.pi * 3.7 * la + 1.3 * math.sin(2 * math.pi * 1.1 * la)))
+    else:
+        tgt = 0.0
+    return prev * 0.45 + tgt * 0.55
+
 # ───────────────────────── 6) dựng sẵn lớp tĩnh của từng đoạn ─────────────────────────
 TOPIC = (S.get('topic') or '').upper()[:42]
 DATE = datetime.datetime.utcnow() + datetime.timedelta(hours=7)
@@ -322,17 +375,17 @@ for si, s in enumerate(segs):
         lab = pill(f'{pidx}/{NPART}  ' + (s['label'] or 'KEY POINT')[:28], F_LABEL, ACC2 + (255,), INK)
         s['label_img'] = lab
         s['title_img'] = text_block(s['show'], F_TITLE, 960)
-        s['title_y'] = 1030
+        s['title_y'] = 900
     elif s['kind'] == 'hook':
         s['label_img'] = pill(s['label'], F_LABEL, (255, 80, 80, 255), (255, 255, 255))
         s['title_img'] = text_block(s['show'], F_HOOK, 960, align='center')
-        s['title_y'] = 980
+        s['title_y'] = 760
     else:
         s['label_img'] = pill(s['label'], F_LABEL, ACC + (255,), INK)
         s['title_img'] = text_block(s['show'], F_TITLE, 960, align='center')
-        s['title_y'] = 900
+        s['title_y'] = 820
         st.alpha_composite(text_block('Sources in the first comment  ·  Follow for a daily world briefing',
-                                      F_SMALL, 960, align='center', color=(230, 235, 245)), (50, 1430))
+                                      F_SMALL, 960, align='center', color=(230, 235, 245)), (50, 1330))
     s['static'] = st
     s['emo'] = plan_emojis(s, si)
     # phụ đề: nhóm 3–5 từ theo mốc thời gian lời đọc
@@ -371,6 +424,7 @@ NF = int(TOTAL * FPS)
 si = 0
 t_start = time.time()
 thumb = None
+mo = 0.0
 for fi in range(NF):
     t = fi / FPS
     while si < len(segs) - 1 and t >= segs[si + 1]['t0']:
@@ -403,8 +457,12 @@ for fi in range(NF):
                     if lt >= w[0]:
                         wi = k2
                 b = sub_img(s, gi, wi)
-                frame.alpha_composite(b, ((W - b.width) // 2, 1600 - b.height // 2))
+                frame.alpha_composite(b, ((W - b.width) // 2, 1440 - b.height // 2))
                 break
+    if HOST:
+        mo = mouth_level(s, lt, mo)
+        _ht = HOST[min(6, int(round(mo * 6)))]
+        frame.alpha_composite(_ht, (W - 36 - _ht.width, H - 34 - _ht.height))
     # thanh tiến độ
     d = ImageDraw.Draw(frame)
     d.rounded_rectangle([54, 40, W - 54, 48], radius=4, fill=(255, 255, 255, 70))
