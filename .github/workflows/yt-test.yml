@@ -1,0 +1,21 @@
+name: youtube-test
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: '3.11' }
+      - run: pip install requests
+      - name: Upload the latest preview video as PRIVATE
+        env:
+          YT_CLIENT_ID: ${{ secrets.YT_CLIENT_ID }}
+          YT_CLIENT_SECRET: ${{ secrets.YT_CLIENT_SECRET }}
+          YT_REFRESH_TOKEN: ${{ secrets.YT_REFRESH_TOKEN }}
+          YT_PRIVACY: private
+        run: |
+          curl -sfL -o /tmp/test.mp4 https://raw.githubusercontent.com/${{ github.repository }}/preview/final.mp4
+          python -c "import sys; sys.path.insert(0,'reel'); import youtube; v=youtube.upload('/tmp/test.mp4','Test upload (private) – World in Focus','Kiểm tra kết nối bot → YouTube',['test']); sys.exit(0 if v else 1)"
