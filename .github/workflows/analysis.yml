@@ -3,6 +3,8 @@ on:
   repository_dispatch:
     types: [make_analysis]
   workflow_dispatch:
+permissions:
+  contents: write
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -29,3 +31,10 @@ jobs:
             ${{ runner.temp }}/analysis/thumb.jpg
           retention-days: 7
           if-no-files-found: ignore
+      - name: Preview to branch "preview"
+        if: github.event.client_payload.preview == '1'
+        run: |
+          mkdir -p /tmp/pv && cp ${{ runner.temp }}/analysis/final.mp4 ${{ runner.temp }}/analysis/sheet.jpg /tmp/pv/ 2>/dev/null || true
+          cd /tmp/pv && git init -q -b preview && git add -A
+          git -c user.name=bot -c user.email=bot@users.noreply.github.com commit -qm "preview ${{ github.event.client_payload.job }}"
+          git push -f "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git" preview:preview

@@ -104,10 +104,18 @@ log('Tổng thời lượng', round(TOTAL, 1), 's; giọng', VOICE, RATE, '; đo
 
 
 # ───────────────────────── 3) ảnh nền ─────────────────────────
-def get_img(url):
+def get_img(url, page=''):
     if OFFLINE and os.path.exists(url):
         return Image.open(url).convert('RGB')
-    r = requests.get(url, headers=UA, timeout=30); r.raise_for_status()
+    r = None
+    for hd in (dict(UA, Referer=page) if page else UA, UA, {'User-Agent': 'facebookexternalhit/1.1'}):
+        try:
+            r = requests.get(url, headers=hd, timeout=30)
+            if r.ok and len(r.content) > 5000:
+                break
+        except Exception as e:
+            log('ảnh thử lại', e)
+    r.raise_for_status()
     im = Image.open(io.BytesIO(r.content)).convert('RGB')
     if im.width < 400 or im.height < 250:
         raise ValueError('ảnh quá nhỏ')
@@ -117,7 +125,7 @@ def get_img(url):
 IMGS = []
 for it in (S.get('images') or [])[:8]:
     try:
-        IMGS.append((get_img(it['url']), (it.get('credit') or '').strip()))
+        IMGS.append((get_img(it['url'], it.get('page', '')), (it.get('credit') or '').strip()))
     except Exception as e:
         log('Ảnh lỗi', it.get('url'), e)
 log('Ảnh nền dùng được:', len(IMGS))
@@ -443,6 +451,19 @@ subprocess.check_call(cmd)
 log('Video:', final, round(dur(final), 1), 's', os.path.getsize(final) // 1024, 'KB')
 
 if PREVIEW or OFFLINE:
+    # ảnh ghép 6 khung để xem nhanh
+    shots = []
+    for k in range(6):
+        tt = TOTAL * (0.03 + 0.94 * k / 5)
+        fp = f'{OUT}/shot{k}.png'
+        subprocess.call(['ffmpeg', '-y', '-loglevel', 'error', '-ss', f'{tt:.2f}', '-i', final, '-frames:v', '1', '-vf', 'scale=360:-1', fp])
+        if os.path.exists(fp):
+            shots.append(Image.open(fp).convert('RGB'))
+    if shots:
+        sheet = Image.new('RGB', (360 * len(shots), shots[0].height))
+        for k, im in enumerate(shots):
+            sheet.paste(im, (360 * k, 0))
+        sheet.save(f'{OUT}/sheet.jpg', quality=85)
     log('Chế độ xem trước: không đăng.')
     sys.exit(0)
 
