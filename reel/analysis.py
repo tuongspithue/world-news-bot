@@ -347,26 +347,23 @@ except Exception as e:
 # Ưu tiên đoạn video người dẫn (reel/host.mp4, đã cắt + lật): chạy vòng tới–lui suốt video
 HOST_VID = None
 try:
-    _hv = os.path.join(HERE, 'host.mp4')
+    sys.path.insert(0, HERE)
+    import hostcard
+    _hv = hostcard.host_path(VOICE) or ''
     if os.path.exists(_hv) and str(P.get('host', '1')) != '0':
         _w, _h = 300, 354
         raw = subprocess.check_output(['ffmpeg', '-loglevel', 'error', '-i', _hv, '-an', '-vf', f'scale={_w}:{_h},fps={FPS}',
                                        '-f', 'rawvideo', '-pix_fmt', 'rgb24', '-'])
         n = len(raw) // (_w * _h * 3)
-        _m4 = Image.new('L', (_w * 4, _h * 4), 0)
-        ImageDraw.Draw(_m4).rounded_rectangle([0, 0, _w * 4 - 1, _h * 4 - 1], radius=26 * 4, fill=255)
-        _mask = _m4.resize((_w, _h), Image.LANCZOS)
-        _base = Image.new('RGBA', (_w + 24, _h + 24)); _bd = ImageDraw.Draw(_base)
-        _bd.rounded_rectangle([6, 10, _w + 22, _h + 24], radius=32, fill=(0, 0, 0, 110))
-        _bd.rounded_rectangle([0, 0, _w + 11, _h + 11], radius=31, fill=ACC + (255,))
+        _base, _mask, _pill = hostcard.frame_assets(_w, _h)
         HOST_VID = []
         for k in range(n):
             fr = Image.frombytes('RGB', (_w, _h), raw[k * _w * _h * 3:(k + 1) * _w * _h * 3]).convert('RGBA')
             fr.putalpha(_mask)
-            t_ = _base.copy(); t_.alpha_composite(fr, (6, 6)); HOST_VID.append(t_)
+            t_ = _base.copy(); t_.alpha_composite(fr, (6, 6)); t_.alpha_composite(_pill, (14, 6 + _h - _pill.height - 8)); HOST_VID.append(t_)
         if len(HOST_VID) > 2:
             HOST_VID = HOST_VID + HOST_VID[-2:0:-1]          # tới rồi lui cho liền mạch
-        log('Đã nạp video người dẫn:', n, 'khung')
+        log('Đã nạp video người dẫn:', os.path.basename(_hv), n, 'khung')
 except Exception as e:
     log('Không nạp được video người dẫn:', e); HOST_VID = None
 

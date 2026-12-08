@@ -91,6 +91,15 @@ for i, p in enumerate(fpaths):
     segs.append(s)
 open(f'{W}/list.txt', 'w').write(''.join(f"file '{s}'\n" for s in segs))
 subprocess.check_call(['ffmpeg', '-y', '-loglevel', 'error', '-f', 'concat', '-safe', '0', '-i', f'{W}/list.txt', '-c', 'copy', f'{W}/video.mp4'])
+# bản tin: thêm ô người dẫn ở góc trên bên phải (giọng nữ → video nữ, giọng nam → video nam)
+if str(P.get('job') or '').startswith('bt_'):
+    try:
+        sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+        import hostcard
+        if hostcard.overlay_on_video(f'{W}/video.mp4', f'{W}/video_host.mp4', voice, x=1080 - 40 - 244, y=190, w=220, fps=30, workdir=W):
+            os.replace(f'{W}/video_host.mp4', f'{W}/video.mp4'); print('Đã thêm ô người dẫn:', hostcard.host_path(voice))
+    except Exception as e:
+        print('Bỏ qua ô người dẫn:', e)
 
 # 4) âm thanh: lời đọc đặt đúng đầu từng khung + nhạc nền nhỏ
 inputs, filt, labels, t0 = [], [], [], 0.0
