@@ -25,7 +25,7 @@ ACC2 = (0, 200, 255)          # xanh phụ
 INK = (12, 16, 28)
 UA = {'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124 Safari/537.36'}
 VOICE = P.get('voice') or 'en-US-AndrewNeural'
-RATE = P.get('rate') or '+5%'
+RATE = P.get('rate') or '+0%'
 rnd = random.Random(str(P.get('job') or 'x'))
 
 
@@ -535,7 +535,25 @@ PAGE_ID = str(P['page_id']); TOKEN = os.environ.get(P.get('token_secret') or '',
 if not TOKEN:
     sys.exit('Không có token Trang')
 GV = 'https://graph.facebook.com/v23.0'
-cap = (S.get('title', '') + '\n\n' + S.get('caption', '')).strip()[:2200]
+def full_text():
+    """Tiêu đề + toàn văn bài phân tích (theo từng phần) + hashtag."""
+    tags = ' '.join(re.findall(r'#\w+', S.get('caption', '')))
+    intro = re.sub(r'\s*#\w+', '', S.get('caption', '')).strip()
+    out = [S.get('title', '').strip(), '']
+    if hook.get('say'):
+        out += [hook['say'].strip(), '']
+    for p in S.get('parts') or []:
+        if p.get('say'):
+            out += ['▶ ' + (p.get('label') or 'Key point').upper(), p['say'].strip(), '']
+    if out_.get('say'):
+        out += ['💬 ' + out_['say'].strip(), '']
+    if intro:
+        out += [intro, '']
+    out.append(tags or '#WorldNews #WorldInFocus')
+    return '\n'.join(out).strip().translate(_FIX)
+
+
+cap = full_text()[:5000]
 length = dur(final)
 post_id = vid_id = None
 if length <= 89:
@@ -581,6 +599,6 @@ try:
     import youtube
     tags = [t.lstrip('#') for t in re.findall(r'#\w+', S.get('caption', ''))] + ['world news', 'analysis', 'World in Focus']
     srcs = '\n'.join(f"• {x.get('name') or 'Source'}: {x['url']}" for x in src)
-    youtube.upload(final, S.get('title', 'World in Focus'), (S.get('caption', '') + '\n\nSources:\n' + srcs).strip(), tags)
+    youtube.upload(final, S.get('title', 'World in Focus'), (full_text() + '\n\nSources:\n' + srcs).strip(), tags)
 except Exception as e:
     log('YouTube bỏ qua:', e)

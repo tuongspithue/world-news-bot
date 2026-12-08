@@ -132,13 +132,13 @@ function _analysisPrompt(t, src, fix) {
     '- Spoken, vivid, conversational English; short sentences; no emoji or hashtags inside "say".\n' +
     '- Total spoken words (hook + parts + outro) 300-340 (about 2 minutes). 7 to 8 parts, each "say" 2-3 sentences.\n' +
     '- hook.say: 1-2 sentences that open a curiosity gap and state the stakes (true, not clickbait).\n' +
-    '- title: an intriguing, accurate question or statement, max 70 characters.\n' +
+    '- title: a gripping, accurate headline (55-90 characters) that names the issue AND its stakes, e.g. "Spain\'s Far-Right Breakthrough: What a Vox Coalition Means for Europe" or "Why a New Covid Variant Has Scientists Watching Closely". Concrete nouns, no vague words, no clickbait or exaggeration.\n' +
     '- show: on-screen headline for that part, max 8 words, wrap 1-2 key words in *asterisks* to highlight.\n' +
     '- label: 1-3 words (e.g. WHAT HAPPENED, THE BACKSTORY, THE NUMBERS, WHO SAYS WHAT, WHY IT MATTERS, WHAT\'S NEXT).\n' +
     '- emoji: 1-3 fitting emoji per part (fun but tasteful; none for tragedy).\n' +
     '- img: index (0-' + Math.max(0, src.length - 1) + ') of the source whose photo best fits that part.\n' +
     '- outro.say: one fair open question to the viewer + "Sources are in the first comment."\n' +
-    '- caption: 2-3 sentence Facebook description + 3-5 hashtags.\n' +
+    '- caption: 1-2 sentence takeaway + 4-6 relevant hashtags (topic, places, people, #WorldNews #WorldInFocus).\n' +
     (fix ? '- Your previous draft contained details NOT in the sources: ' + fix + '. Remove them.\n' : '') +
     '\nReturn ONLY JSON: {"title":"","topic":"<2-5 words>","hook":{"say":"","show":"","emoji":[]},' +
     '"parts":[{"label":"","say":"","show":"","emoji":[],"img":0}],"outro":{"say":"","show":"","emoji":[]},"caption":""}\n\nSOURCES:\n' +
@@ -190,7 +190,7 @@ function _makeAnalysis(publish) {
     payload: JSON.stringify({ event_type: 'make_analysis', client_payload: {
       job: job, script: JSON.stringify(sc), page_id: CFG.PAGE_ID, token_secret: 'FB_PAGE_TOKEN_WORLD',
       music_folder_id: _pubMusic(), preview: publish ? '' : '1',
-      voice: CFG.ANALYSIS_VOICE || 'en-US-AndrewNeural', rate: CFG.ANALYSIS_RATE || '+5%' } }),
+      voice: CFG.ANALYSIS_VOICE || 'en-US-AndrewNeural', rate: CFG.ANALYSIS_RATE || '+0%' } }),
   });
   if (r.getResponseCode() !== 204) throw new Error('GitHub từ chối lệnh dựng (HTTP ' + r.getResponseCode() + ') ' + r.getContentText().substring(0, 120));
   if (publish) {
