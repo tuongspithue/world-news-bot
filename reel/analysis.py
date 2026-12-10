@@ -78,18 +78,19 @@ def fake_tts(text, path):
     return words
 
 
+sys.path.insert(0, HERE)
+import ttsutil
 for i, s in enumerate(segs):
     a = f'{OUT}/a{i:02d}.mp3'
-    words = None
-    for k in range(3):
+    if OFFLINE:
+        words = fake_tts(s['say'], a)
+    else:
         try:
-            words = fake_tts(s['say'], a) if OFFLINE else asyncio.run(tts(s['say'], a))
-            if os.path.getsize(a) > 1000 or OFFLINE:
-                break
+            words, used = ttsutil.speak(s['say'], VOICE, RATE, a, want_words=True, log=log)
+            VOICE = used                               # giữ giọng dự phòng cho các đoạn sau cho đồng nhất
         except Exception as e:
-            log('TTS lỗi', i, k, e); time.sleep(3)
-    if words is None or (not OFFLINE and os.path.getsize(a) < 1000):
-        sys.exit('Không tạo được lời đọc đoạn ' + str(i))
+            sys.exit('Không tạo được lời đọc đoạn ' + str(i) + ': ' + str(e))
+        time.sleep(0.6)                                # giãn nhẹ giữa các đoạn để không bị dịch vụ chặn
     d = dur(a)
     if not words:                                  # không có mốc từ: chia đều theo độ dài
         ws = s['say'].split(); tot = sum(len(w) + 2 for w in ws); t = 0

@@ -58,8 +58,12 @@ SEC_DEFAULT = float(P.get('seconds') or 20)
 MIN_FRAME, PAD, MIN_TOTAL, MAX_TOTAL = 2.2, 0.35, 12.0, 75.0
 
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import ttsutil
+
+
 async def tts(text, out):
-    await edge_tts.Communicate(text, voice, rate=rate).save(out)
+    ttsutil.speak(text, voice, rate, out)
 
 durs, auds = [], []
 for i, p in enumerate(fpaths):
@@ -68,7 +72,7 @@ for i, p in enumerate(fpaths):
     if t:
         a = f'{W}/a{i:02d}.mp3'
         try:
-            asyncio.run(tts(t, a)); d = dur(a) + PAD
+            ttsutil.speak(t, voice, rate, a); time.sleep(0.5); d = dur(a) + PAD
         except Exception as e:
             print('TTS lỗi khung', i, e); a = None; d = SEC_DEFAULT / len(fpaths)
     else:
