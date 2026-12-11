@@ -63,7 +63,7 @@ function _analysisPickTopics(trends) {
   const prompt =
     'You are the editor of a serious but lively English-language world-news page.\n' +
     'Below are topics people are searching for on Google right now, with headlines.\n' +
-    'Pick up to 3 topics (best first) that make a strong 2-minute explainer on world affairs, economy, ' +
+    'Pick up to 5 topics (best first) that make a strong 2-minute explainer on world affairs, economy, ' +
     'geopolitics, technology, science, climate or major public-interest events.\n' +
     'EXCLUDE: sports results, celebrities, entertainment, lottery, weather of a single city, private persons, ' +
     'single crimes/accidents, deaths of individuals, anything graphic, and vague one-word trends you cannot tie to one clear news story.\n' +
@@ -76,7 +76,7 @@ function _analysisPickTopics(trends) {
     return (o.picks || []).filter(p => trends[p.i]).map(p => Object.assign({}, trends[p.i], { query: p.query || trends[p.i].topic }));
   } catch (e) {
     _log('WARN', 'Phân tích: AI chọn chủ đề lỗi, dùng chủ đề đầu bảng: ' + e.message);
-    return trends.slice(0, 3).map(t => Object.assign({}, t, { query: t.topic }));
+    return trends.slice(0, 5).map(t => Object.assign({}, t, { query: t.topic }));
   }
 }
 
@@ -122,12 +122,71 @@ function _analysisSources(t, deadline) {
   return out;
 }
 
+// Bổ sung nguồn khi chỉ tìm được 1–2 bài: (a) thêm bài từ Google News (mở link gốc),
+// (b) bài liên quan trong lịch sử của bot (RAW/DONE 10 ngày), (c) Wikipedia làm bối cảnh (không dùng cho tin mới)
+function _analysisSupplement(t, src, deadline) {
+  const have = {}; src.forEach(s => { have[String(s.url).replace(/[?#].*$/, '')] = 1; });
+  const hosts = {}; src.forEach(s => { hosts[String(s.url).replace(/^https?:\/\//, '').split('/')[0].replace(/^www\./, '')] = 1; });
+  const kw = String(t.query + ' ' + t.topic).toLowerCase().replace(/[^a-z0-9\u00C0-\u024F ]/g, ' ').split(/\s+/)
+    .filter((w, i, a) => w.length > 3 && a.indexOf(w) === i && ['news', 'what', 'with', 'from', 'that', 'this', 'after', 'about'].indexOf(w) < 0);
+  const hits = txt => { const x = String(txt || '').toLowerCase(); return kw.filter(w => x.indexOf(w) >= 0).length; };
+  const need = Math.min(2, kw.length);
+  const add = o => { const u = String(o.url || '').replace(/[?#].*$/, ''); if (u && have[u]) return; if (u) have[u] = 1; src.push(o); };
+  // (a) Google News: mở link gốc từng bài (chậm hơn nên làm sau cùng của bước tìm báo)
+  try {
+    const r = _httpGet(_gnewsUrl(t.query + ' when:3d'), 'application/rss+xml,text/xml,*/*');
+    if (r && r.getResponseCode() === 200) {
+      const items = XmlService.parse(r.getContentText()).getRootElement().getChild('channel').getChildren('item').slice(0, 10);
+      for (let i = 0; i < items.length && src.filter(x => x.kind !== 'background').length < 4 && Date.now() < deadline - 120000; i++) {
+        const it = items[i];
+        const p = _enrichPost({ url: it.getChildText('link') || '', title: _decodeEnt(it.getChildText('title') || ''), content: '', image: '' });
+        const host = String(p.url || '').replace(/^https?:\/\//, '').split('/')[0].replace(/^www\./, '');
+        if (!host || hosts[host] || _isGNews(p.url) || String(p.content || '').length < 600) continue;
+        hosts[host] = 1;
+        add({ name: ((it.getChild('source') && it.getChild('source').getText()) || host).substring(0, 60), url: p.url,
+              title: _decodeEnt(it.getChildText('title') || ''), text: String(p.content).substring(0, 3200), image: _imageList(p.image)[0] || '', kind: 'news' });
+      }
+    }
+  } catch (e) { _log('WARN', 'Phân tích: bổ sung Google News lỗi ' + String(e.message).substring(0, 60)); }
+  // (b) lịch sử của bot: tin đã thu thập / đã đăng trong 10 ngày có cùng từ khoá
+  if (src.filter(x => x.kind !== 'background').length < 3 && kw.length) {
+    try {
+      const since = Date.now() - 10 * 86400000, pool = [];
+      _getRows(SH.RAW).forEach(r => { if (_time(r.saved_at || r.time) >= since) pool.push({ name: r.source, url: r.url, title: r.title, text: r.content, image: r.linkimage }); });
+      _getRows(SH.DONE).forEach(r => { if (_time(r.published_at) >= since) pool.push({ name: r.source, url: r.source_url, title: _postTitle(r.content || r.preview), text: r.content, image: r.image_url }); });
+      pool.map(o => Object.assign(o, { score: hits(o.title) * 2 + hits(o.text) }))
+        .filter(o => o.score >= need * 2 && String(o.text || '').length >= 400)
+        .sort((a, b) => b.score - a.score).slice(0, 3)
+        .forEach(o => add({ name: String(o.name || 'Archive').substring(0, 60), url: o.url || '', title: String(o.title || '').substring(0, 200),
+                            text: String(o.text).substring(0, 2500), image: _imageList(o.image)[0] || '', kind: 'history' }));
+    } catch (e) { _log('WARN', 'Phân tích: tìm trong lịch sử lỗi ' + String(e.message).substring(0, 60)); }
+  }
+  // (c) Wikipedia: bối cảnh nền (người, tổ chức, địa danh)
+  try {
+    const q = encodeURIComponent(t.query || t.topic);
+    const sr = _httpGet('https://en.wikipedia.org/w/rest.php/v1/search/page?limit=2&q=' + q, 'application/json');
+    if (sr && sr.getResponseCode() === 200) {
+      (JSON.parse(sr.getContentText()).pages || []).slice(0, 1).forEach(pg => {
+        const r2 = _httpGet('https://en.wikipedia.org/api/rest_v1/page/summary/' + encodeURIComponent(pg.key), 'application/json');
+        if (!r2 || r2.getResponseCode() !== 200) return;
+        const j = JSON.parse(r2.getContentText());
+        if (String(j.extract || '').length < 200 || !hits(j.title + ' ' + j.extract)) return;
+        add({ name: 'Wikipedia', url: (j.content_urls && j.content_urls.desktop && j.content_urls.desktop.page) || '', title: j.title,
+              text: j.extract, image: (j.originalimage && j.originalimage.source) || '', kind: 'background' });
+      });
+    }
+  } catch (e) { _log('WARN', 'Phân tích: Wikipedia lỗi ' + String(e.message).substring(0, 60)); }
+  return src;
+}
+
 function _analysisPrompt(t, src, fix) {
   return 'Write the script for a ~2-minute vertical explainer video (series "World in Focus") on this trending topic: "' +
     t.topic + '".\n\nSTRICT RULES:\n' +
     '- Use ONLY facts, numbers, names, quotes and dates found in the SOURCES below. Never invent or guess. ' +
     'If sources disagree, say so. Attribute claims ("according to Reuters", "officials told the BBC").\n' +
+    '- Sources marked (background) are encyclopedia context: use them only to explain who/what/where, never as news of what just happened. Sources marked (earlier report) are older coverage: say "earlier reports said…".\n' +
     '- Neutral and fair: no opinions of your own, no loaded words, present each side as the sources do.\n' +
+    '- If the material is thin, make the video shorter (220-300 words) rather than padding or guessing.\n' +
     '- Analysis = explain what happened, the background, why it matters and what to watch next — all drawn from the sources.\n' +
     '- Spoken, vivid, conversational English; short sentences; no emoji or hashtags inside "say".\n' +
     '- Total spoken words (hook + parts + outro) 300-340 (about 2 minutes). 7 to 8 parts, each "say" 2-3 sentences.\n' +
@@ -142,7 +201,7 @@ function _analysisPrompt(t, src, fix) {
     (fix ? '- Your previous draft contained details NOT in the sources: ' + fix + '. Remove them.\n' : '') +
     '\nReturn ONLY JSON: {"title":"","topic":"<2-5 words>","hook":{"say":"","show":"","emoji":[]},' +
     '"parts":[{"label":"","say":"","show":"","emoji":[],"img":0}],"outro":{"say":"","show":"","emoji":[]},"caption":""}\n\nSOURCES:\n' +
-    src.map((s, i) => '[' + i + '] ' + s.name + ' — ' + s.title + '\n' + s.text).join('\n\n');
+    src.map((s, i) => '[' + i + '] ' + s.name + (s.kind === 'background' ? ' (background)' : s.kind === 'history' ? ' (earlier report)' : '') + ' — ' + s.title + '\n' + s.text).join('\n\n');
 }
 
 function _makeAnalysis(publish) {
@@ -150,13 +209,19 @@ function _makeAnalysis(publish) {
   const trends = _analysisTrends();
   if (!trends.length) throw new Error('không đọc được Google Trends');
   const picks = _analysisPickTopics(trends);
-  let topic = null, src = [];
-  for (let i = 0; i < picks.length && Date.now() < deadline - 90000; i++) {
-    src = _analysisSources(picks[i], deadline);
-    _log('INFO', 'Phân tích: chủ đề "' + picks[i].topic + '" có ' + src.length + ' bài nguồn');
-    if (src.length >= 3) { topic = picks[i]; break; }
+  let topic = null, src = [], best = null;
+  const news = a => a.filter(x => x.kind !== 'background').length;
+  for (let i = 0; i < picks.length && Date.now() < deadline - 100000; i++) {
+    let got = _analysisSources(picks[i], deadline).map(x => Object.assign(x, { kind: 'news' }));
+    const n0 = got.length;
+    if (news(got) < 3) got = _analysisSupplement(picks[i], got, deadline);   // chỉ có 1–2 bài: tự tìm thêm
+    _log('INFO', 'Phân tích: chủ đề "' + picks[i].topic + '" có ' + n0 + ' bài báo' + (got.length > n0 ? ', bổ sung thành ' + got.length +
+      ' nguồn (' + got.filter(x => x.kind === 'history').length + ' lịch sử, ' + got.filter(x => x.kind === 'background').length + ' Wikipedia)' : ''));
+    if (news(got) >= 3) { topic = picks[i]; src = got; break; }
+    if (news(got) >= 2 && (!best || news(got) > news(best.src))) best = { t: picks[i], src: got };
   }
-  if (!topic) throw new Error('không chủ đề nào đủ 3 bài nguồn');
+  if (!topic && best) { topic = best.t; src = best.src; _log('INFO', 'Phân tích: dùng chủ đề "' + topic.topic + '" với ' + src.length + ' nguồn'); }
+  if (!topic) throw new Error('không chủ đề nào đủ 2 bài báo (kể cả sau khi tìm thêm)');
   const srcText = src.map(s => s.title + ' ' + s.text).join('\n');
   let sc = null, fix = '';
   for (let k = 0; k < 2; k++) {
