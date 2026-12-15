@@ -123,8 +123,10 @@ def get_img(url, page=''):
     return im
 
 
+# Mặc định KHÔNG dùng ảnh từ bài báo (dễ dính bản quyền) → nền tự vẽ. Bật lại: biến môi trường ARTICLE_PHOTOS=1
+ARTICLE_PHOTOS = os.environ.get('ARTICLE_PHOTOS') == '1'
 IMGS = []
-for it in (S.get('images') or [])[:8]:
+for it in ((S.get('images') or [])[:8] if ARTICLE_PHOTOS else []):
     try:
         IMGS.append((get_img(it['url'], it.get('page', '')), (it.get('credit') or '').strip()))
     except Exception as e:
@@ -142,19 +144,46 @@ def cover(im, w, h):
 BW, BH = int(W * 1.16), int(H * 1.16)
 
 
-def make_bg(idx):
-    """Ảnh nền đã phóng to sẵn (để zoom/trôi), nền mờ + ảnh rõ ở nửa trên."""
-    if not IMGS:
-        g = Image.new('RGB', (BW, BH), INK); d = ImageDraw.Draw(g)
-        for y in range(BH):
-            k = y / BH
-            d.line([(0, y), (BW, y)], fill=(int(20 + 40 * k), int(24 + 10 * k), int(60 + 70 * (1 - k))))
-        return g, ''
-    im, credit = IMGS[idx % len(IMGS)]
-    blur = cover(im, BW, BH).filter(ImageFilter.GaussianBlur(28))
-    sharp = cover(im, BW, int(BH * 0.62))
-    blur.paste(sharp, (0, int(BH * 0.06)))
-    return blur, credit
+PALETTES = [((10, 22, 60), (24, 110, 170), (0, 200, 255)), ((30, 12, 60), (120, 40, 150), (255, 90, 170)),
+            ((8, 28, 48), (20, 120, 110), (60, 230, 170)), ((40, 16, 20), (150, 50, 40), (255, 160, 60)),
+            ((14, 18, 44), (60, 60, 160), (140, 160, 255)), ((10, 30, 30), (30, 90, 130), (255, 210, 63))]
+
+
+def make_bg(idx, emoji=None):
+    """Nền tự vẽ (không bản quyền): dải màu chéo + đốm sáng mờ + lưới chấm + emoji lớn mờ làm hình minh hoạ."""
+    if IMGS:
+        im, credit = IMGS[idx % len(IMGS)]
+        blur = cover(im, BW, BH).filter(ImageFilter.GaussianBlur(28))
+        blur.paste(cover(im, BW, int(BH * 0.62)), (0, int(BH * 0.06)))
+        return blur, credit
+    c0, c1, c2 = PALETTES[idx % len(PALETTES)]
+    sw, sh = BW // 4, BH // 4                                 # vẽ ở 1/4 kích thước rồi phóng to (nhanh, mịn)
+    g = Image.new('RGB', (sw, sh)); px = g.load()
+    for y in range(sh):
+        for x in range(sw):
+            k = min(1, max(0, (x / sw) * 0.35 + (y / sh) * 0.65))
+            px[x, y] = tuple(int(c1[j] * (1 - k) + c0[j] * k) for j in range(3))
+    glow = Image.new('RGBA', (sw, sh)); gd = ImageDraw.Draw(glow)
+    r = random.Random(idx * 7 + 3)
+    for _ in range(4):
+        cx, cy, rad = r.randint(0, sw), r.randint(0, int(sh * 0.6)), r.randint(sw // 5, sw // 2)
+        gd.ellipse([cx - rad, cy - rad, cx + rad, cy + rad], fill=c2 + (70,))
+    glow = glow.filter(ImageFilter.GaussianBlur(sw // 10))
+    g = g.convert('RGBA'); g.alpha_composite(glow)
+    g = g.resize((BW, BH), Image.BICUBIC)
+    dots = Image.new('RGBA', (BW, BH)); dd = ImageDraw.Draw(dots)
+    for y in range(40, int(BH * 0.62), 46):
+        for x in range(30 + (y // 46 % 2) * 23, BW, 46):
+            dd.ellipse([x - 2, y - 2, x + 2, y + 2], fill=(255, 255, 255, 26))
+    g.alpha_composite(dots)
+    if emoji:
+        try:
+            big = emoji_img(emoji, 560).copy()
+            big.putalpha(big.getchannel('A').point(lambda v: int(v * 0.30)))
+            g.alpha_composite(big.filter(ImageFilter.GaussianBlur(2)), ((BW - 560) // 2, int(BH * 0.17)))
+        except Exception as e:
+            log('emoji nền lỗi', e)
+    return g.convert('RGB'), ''
 
 
 # lớp phủ tối dần xuống dưới để chữ dễ đọc
@@ -387,7 +416,7 @@ DATE_PILL = pill(DATE.strftime('%d %b %Y').upper(), F_SMALL, (255, 255, 255, 40)
 
 pidx = 0
 for si, s in enumerate(segs):
-    bg, credit = make_bg(s['img'] if isinstance(s['img'], int) else si)
+    bg, credit = make_bg(s['img'] if (IMGS and isinstance(s['img'], int)) else si, (s['emoji'] or ['🌍'])[0])
     s['bg'] = bg
     s['zoom_in'] = si % 2 == 0
     s['pan'] = rnd.choice([-1, 1])
