@@ -115,9 +115,18 @@ for i, a in enumerate(auds):
 music = None
 if P.get('music_folder_id'):
     try:
-        music = f'{W}/music.mp3'; dl(str(P['music_folder_id']).strip(), music)
+        music = f'{W}/music.mp3'; dl(str(P['music_folder_id']).split(',')[0].strip(), music)
     except Exception as e:
         print('Nhạc lỗi:', e); music = None
+if music:
+    try:
+        sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+        import musicmix
+        mx = musicmix.build([music], tot, f'{W}/bgmix.wav', W, seed=str(P.get('job') or 'x'))
+        if mx:
+            music = mx
+    except Exception as e:
+        print('Ghép nhạc lỗi:', e)
 cmd = ['ffmpeg', '-y', '-loglevel', 'error', '-i', f'{W}/video.mp4'] + inputs
 if music:
     cmd += ['-stream_loop', '-1', '-i', music]

@@ -123,8 +123,8 @@ def get_img(url, page=''):
     return im
 
 
-# Mặc định KHÔNG dùng ảnh từ bài báo (dễ dính bản quyền) → nền tự vẽ. Bật lại: biến môi trường ARTICLE_PHOTOS=1
-ARTICLE_PHOTOS = os.environ.get('ARTICLE_PHOTOS') == '1'
+# Ảnh bài báo: bật mặc định; không có ảnh thì dùng nền tự vẽ
+ARTICLE_PHOTOS = os.environ.get('ARTICLE_PHOTOS', '1') != '0'   # mặc định BẬT ảnh bài báo; tắt: ARTICLE_PHOTOS=0
 IMGS = []
 for it in ((S.get('images') or [])[:8] if ARTICLE_PHOTOS else []):
     try:
@@ -541,17 +541,27 @@ if enc.returncode:
 log('Dựng hình xong', round(time.time() - t_start), 's')
 
 # ───────────────────────── 8) âm thanh ─────────────────────────
-music = None
+music, tracks = None, []
 if P.get('music_folder_id') and not OFFLINE:
-    fid = str(P['music_folder_id']).strip()
-    for u in (f'https://drive.usercontent.google.com/download?id={fid}&export=download&confirm=t',
-              f'https://drive.google.com/uc?export=download&id={fid}&confirm=t'):
-        try:
-            r = requests.get(u, timeout=120)
-            if r.ok and len(r.content) > 50000 and not r.content[:20].lstrip().lower().startswith((b'<!doctype', b'<html')):
-                music = f'{OUT}/music.mp3'; open(music, 'wb').write(r.content); break
-        except Exception as e:
-            log('Nhạc lỗi', e)
+    for n, fid in enumerate([x.strip() for x in str(P['music_folder_id']).split(',') if x.strip()][:4]):
+        for u in (f'https://drive.usercontent.google.com/download?id={fid}&export=download&confirm=t',
+                  f'https://drive.google.com/uc?export=download&id={fid}&confirm=t'):
+            try:
+                r = requests.get(u, timeout=120)
+                if r.ok and len(r.content) > 50000 and not r.content[:20].lstrip().lower().startswith((b'<!doctype', b'<html')):
+                    tp = f'{OUT}/music{n}.mp3'; open(tp, 'wb').write(r.content); tracks.append(tp); break
+            except Exception as e:
+                log('Nhạc lỗi', e)
+if OFFLINE and os.environ.get('TEST_MUSIC'):
+    tracks = os.environ['TEST_MUSIC'].split(',')
+if tracks:
+    try:
+        import musicmix
+        music = musicmix.build(tracks, TOTAL, f'{OUT}/bgmix.wav', OUT, seed=str(P.get('job') or 'x'), log=log)
+    except Exception as e:
+        log('Ghép nhạc lỗi', e)
+    if not music:
+        music = tracks[0]
 cmd = ['ffmpeg', '-y', '-loglevel', 'error', '-i', vid]
 filt, labels = [], []
 for i, s in enumerate(segs):
