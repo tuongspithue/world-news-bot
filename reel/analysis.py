@@ -543,7 +543,8 @@ log('Dựng hình xong', round(time.time() - t_start), 's')
 # ───────────────────────── 8) âm thanh ─────────────────────────
 music, tracks = None, []
 if P.get('music_folder_id') and not OFFLINE:
-    for n, fid in enumerate([x.strip() for x in str(P['music_folder_id']).split(',') if x.strip()][:4]):
+    import musicmix
+    for n, fid in enumerate(musicmix.safe_ids(P['music_folder_id'], str(P.get('job')), 2)[:4]):
         for u in (f'https://drive.usercontent.google.com/download?id={fid}&export=download&confirm=t',
                   f'https://drive.google.com/uc?export=download&id={fid}&confirm=t'):
             try:

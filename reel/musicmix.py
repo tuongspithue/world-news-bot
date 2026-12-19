@@ -2,6 +2,31 @@
 thay cho một đoạn nhạc dài liền mạch (giảm rủi ro bị nhận diện bản quyền)."""
 import os, random, subprocess
 
+# Bài bị YouTube Content ID nhận/chặn (kiểm tra 19/12/2026) — không dùng nữa.
+# AudioBay "Tết Nguyên Đán Việt Nam" (chặn toàn cầu) + toàn bộ nhạc Sub Clair ("Casio Retro Background" bị chặn).
+BLOCKED = {
+    '1rwvOI_sXj45ARb0PA9AZ1FjcsS1MUEJs',  # audiobay tet-nguyen-dan
+    '1VP4QXu0MO6hpw1AheWoD2p0d3QXVSHrv',  # sub_clair lofi-study
+    '1f9qOXxsv9sH3ave6nRuxpvOuT-7Q0lZd',  # sub_clair synthwave
+    '1HkO84NhLN5m1IGhLdhHdf34OMjnIitIg',  # sub_clair focus
+    '1JiQND9ma3myV9ZQQIpE2GRaxHYEqjId3',  # sub_clair background-music
+}
+# Bài còn dùng được (chưa thấy bị nhận bản quyền)
+SAFE = [
+    '1_7YcS0YodsvMvxdX3E8T8xAUHoOBHLpp',  # atlasaudio wedding-entrance
+    '1c17jAxZ_MlHq5MpHyph-DpA3S9v3hI9c',  # nastelbom background-music
+    '16n7tl1UPlxqzYvsfp-ishweles0Ecnx3',  # khuc-trong-ra-tran
+    '1P0tx51iiZYy9Twk90qCwFrSf8PwzDiB5',  # ban-nhac-cho-trinh-dien
+]
+
+
+def safe_ids(raw, seed=None, n=1):
+    """Lọc bỏ bài bị chặn; nếu không còn bài nào thì lấy ngẫu nhiên từ SAFE."""
+    ids = [x.strip() for x in str(raw or '').split(',') if x.strip() and x.strip() not in BLOCKED]
+    if not ids and raw:
+        ids = random.Random(seed).sample(SAFE, min(n, len(SAFE)))
+    return ids
+
 
 def _dur(p):
     try:

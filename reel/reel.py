@@ -115,7 +115,8 @@ for i, a in enumerate(auds):
 music = None
 if P.get('music_folder_id'):
     try:
-        music = f'{W}/music.mp3'; dl(str(P['music_folder_id']).split(',')[0].strip(), music)
+        sys.path.insert(0, os.path.dirname(os.path.abspath(__file__))); import musicmix
+        music = f'{W}/music.mp3'; dl(musicmix.safe_ids(P['music_folder_id'], str(P.get('job')))[0], music)
     except Exception as e:
         print('Nhạc lỗi:', e); music = None
 if music:
