@@ -60,8 +60,11 @@ stories = [s for s in (S.get('stories') or []) if str(s.get('say', '')).strip() 
 if len(stories) < 2:
     sys.exit('Bản tin quá ít tin')
 N = len(stories)
+import countries
 for st in stories:
     st['vi'] = (st.get('vi') or st['headline']).strip()
+    cc = [c for c in (st.get('countries') or []) if isinstance(c, str) and len(c) == 2]
+    st['flags'] = [countries.flag_emoji(c) for c in (cc or countries.detect(st['headline'] + ' . ' + st['say'], 3))][:3]
 segs = [{'kind': 'intro', 'say': S.get('intro') or f"{TH['greet']}! Here are the top {N} world stories right now.", 'emoji': []}]
 if not SHORT:
     for i, st in enumerate(stories):
@@ -432,8 +435,11 @@ def mini_list(cur, y0):
         if on:
             d.rounded_rectangle([40, y, 50, y + rh], radius=5, fill=ACC + (255,))
         layer.alpha_composite(num_box(k + 1, 44, on), (64, y + 10))
-        tb = text_block(st['vi'], F_ROW, 860, color=(255, 255, 255) if on else (200, 210, 228), maxlines=1, lh=1.0)
+        tb = text_block(st['vi'], F_ROW, 800 if st['flags'] else 860, color=(255, 255, 255) if on else (200, 210, 228), maxlines=1, lh=1.0)
         layer.alpha_composite(tb, (118, y + 8))
+        if st['flags']:
+            fl = emoji_img(st['flags'][0], 40)
+            layer.alpha_composite(fl if on else fade(fl, 0.6), (W - 40 - 18 - 40, y + 12))
     return layer, y0 + N * (rh + gap)
 
 
@@ -463,6 +469,7 @@ for si, s in enumerate(segs):
         s['base'] = base
         s['emo'] = [{'e': e, 'x': [985, 540][k], 'y': [y0 + ch - 50, 330][k], 'size': [86, 150][k], 'delay': 0.4 + 0.6 * k,
                      'fx': rnd.choice(['bob', 'wiggle', 'pulse']), 'ph': rnd.random() * 6.28} for k, e in enumerate(s['emoji'][:2])]
+        s['flags'] = st['flags']
         if i + 1 < N:
             nx = stories[i + 1]['vi']
             s['next_img'] = pill('TIẾP THEO ▸ ' + (nx[:40] + ('…' if len(nx) > 40 else '')), F_SMALL, (0, 0, 0, 170), (255, 255, 255, 235))
@@ -561,6 +568,15 @@ for fi in range(NF):
         if s['kind'] == 'story':
             a = min(1, lt / 0.45); off = int(50 * (1 - ease_out_back(a))) if a < 1 else 0
             frame.alpha_composite(fade(sweep(s['vi_img'], (lt - 0.4) / 1.1), a), (s['vi_pos'][0], s['vi_pos'][1] + off))
+            for fk, fe in enumerate(s.get('flags') or []):
+                fa = lt - 0.5 - 0.35 * fk
+                if fa > 0:
+                    sc = ease_out_back(min(1, fa / 0.4)); sz = max(8, int(92 * sc))
+                    fim = emoji_img(fe, 92).resize((sz, sz), Image.BILINEAR)
+                    card = Image.new('RGBA', (sz + 16, sz + 16)); ImageDraw.Draw(card).rounded_rectangle([0, 6, sz + 15, sz + 9], radius=14, fill=(255, 255, 255, 210))
+                    card.alpha_composite(fim, (8, 8))
+                    card = card.rotate(4 * math.sin(lt * 2.2 + fk), resample=Image.BILINEAR, expand=True)
+                    frame.alpha_composite(card, (44 + fk * 124, 58))
             tg = s['tag_img']
             frame.alpha_composite(fade(tg, a), (44, HERO_H - 30 - DATE_IMG.height - ED_IMG.height - PILL_BRAND.height - 10 - tg.height - 14))
             if s.get('next_img') and lt > s['dur'] - 3.0:
