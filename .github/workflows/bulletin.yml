@@ -1,0 +1,50 @@
+name: make-bulletin
+on:
+  repository_dispatch:
+    types: [make_bulletin]
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: '3.11', cache: pip, cache-dependency-path: reel/requirements.txt }
+      - name: Install ffmpeg
+        timeout-minutes: 12
+        run: |
+          for i in 1 2 3; do
+            timeout 180 sudo apt-get install -y --no-install-recommends ffmpeg libcairo2 && break
+            echo "apt chậm/lỗi, thử lại ($i)"; sudo apt-get update -o Acquire::Retries=3 || true
+          done
+          ffmpeg -version | head -1
+      - run: pip install -r reel/requirements.txt
+      - name: Build and publish bulletin video
+        env:
+          PAYLOAD: ${{ toJson(github.event.client_payload) }}
+          FB_PAGE_TOKEN_WORLD: ${{ secrets.FB_PAGE_TOKEN_WORLD }}
+          YT_CLIENT_ID: ${{ secrets.YT_CLIENT_ID }}
+          YT_CLIENT_SECRET: ${{ secrets.YT_CLIENT_SECRET }}
+          YT_REFRESH_TOKEN: ${{ secrets.YT_REFRESH_TOKEN }}
+          OUT_DIR: ${{ runner.temp }}/bulletin
+        run: python reel/bulletin.py
+      - name: Keep the video for 7 days
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: bulletin-${{ github.event.client_payload.job || github.run_id }}
+          path: |
+            ${{ runner.temp }}/bulletin/final.mp4
+            ${{ runner.temp }}/bulletin/thumb.jpg
+          retention-days: 7
+          if-no-files-found: ignore
+      - name: Preview to branch "preview"
+        if: github.event.client_payload.preview == '1'
+        run: |
+          mkdir -p /tmp/pv && cp ${{ runner.temp }}/bulletin/final.mp4 ${{ runner.temp }}/bulletin/sheet.jpg /tmp/pv/ 2>/dev/null || true
+          cd /tmp/pv && git init -q -b preview && git add -A
+          git -c user.name=bot -c user.email=bot@users.noreply.github.com commit -qm "preview ${{ github.event.client_payload.job }}"
+          git push -f "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git" preview:preview
