@@ -1,4 +1,4 @@
-"""Dạo quanh thế giới – BẢN TIN THẾ GIỚI dạng video (sáng / tối, đổi theme).
+"""Dạo quanh thế giới – BẢN TIN THẾ GIỚI dạng video (giữ mẫu navy + cam hiện tại; sáng/tối đổi sắc độ và hiệu ứng).
 
 Cấu trúc: mở đầu (danh sách các tin, hiện lần lượt) → mỗi tin 20–30 s tóm tắt (ảnh của tin, tiêu đề,
 lời đọc tiếng Anh + DÒNG PHỤ ĐỀ tiếng Anh chạy theo từng từ) → kết.
@@ -42,39 +42,33 @@ def dur(path):
                                           '-of', 'csv=p=0', path]).decode().strip())
 
 
-# ───────────────────────── theme theo buổi ─────────────────────────
+# ───────────────────────── theme: THỪA KẾ mẫu bản tin hiện tại (nền xanh navy + cam, thẻ bo góc) ─────────────────────────
 ED = (S.get('edition') or ('morning' if NOW.hour < 11 else 'noon' if NOW.hour < 16 else 'evening')).lower()
-THEMES = {
-    'morning': dict(name='MORNING BRIEFING', badge='☀️', acc=(255, 190, 70), acc2=(255, 112, 90), tint=(40, 18, 6),
-                    pal=[((60, 26, 10), (220, 120, 50), (255, 200, 90)), ((40, 20, 40), (230, 110, 90), (255, 220, 120)),
-                         ((20, 40, 70), (240, 150, 80), (255, 230, 150))],
-                    fx='bokeh', greet='Good morning'),
-    'noon': dict(name='MIDDAY BRIEFING', badge='🌤️', acc=(255, 214, 64), acc2=(0, 190, 170), tint=(4, 24, 30),
-                 pal=[((6, 40, 50), (20, 140, 150), (255, 220, 90)), ((10, 30, 60), (30, 120, 190), (120, 230, 200))],
-                 fx='bokeh', greet='Hello'),
-    'evening': dict(name='EVENING BRIEFING', badge='🌙', acc=(110, 215, 255), acc2=(190, 120, 255), tint=(6, 8, 30),
-                    pal=[((8, 10, 40), (40, 40, 120), (110, 200, 255)), ((20, 8, 44), (90, 40, 140), (190, 130, 255)),
-                         ((4, 18, 40), (20, 70, 120), (90, 230, 255))],
-                    fx='stars', greet='Good evening'),
+ORANGE = (245, 166, 35)
+THEMES = {   # chỉ đổi sắc độ navy, màu phụ và hiệu ứng hạt theo buổi; bố cục giữ như mẫu cũ
+    'morning': dict(navy=(11, 42, 91), card=(30, 64, 118), acc2=(255, 214, 120), fx='bokeh', vi='SÁNG', greet='Good morning'),
+    'noon':    dict(navy=(10, 46, 84), card=(28, 70, 112), acc2=(120, 220, 200), fx='bokeh', vi='TRƯA', greet='Hello'),
+    'evening': dict(navy=(7, 24, 56), card=(24, 48, 96), acc2=(120, 205, 255), fx='stars', vi='TỐI', greet='Good evening'),
 }
 TH = THEMES.get(ED, THEMES['evening'])
-ACC, ACC2 = TH['acc'], TH['acc2']
-# biến thể nhỏ theo ngày trong tuần để không lặp lại hoàn toàn
-VAR = NOW.weekday() % 3
+NAVY, CARD, ACC, ACC2 = TH['navy'], TH['card'], ORANGE, TH['acc2']
+ED_NAME = (S.get('ed_name') or ('BẢN TIN THẾ GIỚI ' + TH['vi'])).upper()
+ED_DATE = S.get('ed_date') or NOW.strftime('%d/%m/%Y')
 
 # ───────────────────────── 1) đoạn kịch bản ─────────────────────────
 stories = [s for s in (S.get('stories') or []) if str(s.get('say', '')).strip() and str(s.get('headline', '')).strip()]
 if len(stories) < 2:
     sys.exit('Bản tin quá ít tin')
 N = len(stories)
-segs = [{'kind': 'intro', 'say': S.get('intro') or f"{TH['greet']}! Here are the top {N} world stories right now.",
-         'emoji': [TH['badge'], '🌍'], 'img': 0}]
+for st in stories:
+    st['vi'] = (st.get('vi') or st['headline']).strip()
+segs = [{'kind': 'intro', 'say': S.get('intro') or f"{TH['greet']}! Here are the top {N} world stories right now.", 'emoji': []}]
 if not SHORT:
     for i, st in enumerate(stories):
-        segs.append({'kind': 'story', 'i': i, 'say': st['say'], 'show': st['headline'], 'emoji': (st.get('emoji') or [])[:2],
-                     'img': i, 'tag': str(st.get('tag') or 'WORLD').upper()[:14], 'source': st.get('source') or ''})
+        segs.append({'kind': 'story', 'i': i, 'say': st['say'], 'emoji': (st.get('emoji') or [])[:2],
+                     'tag': str(st.get('tag') or 'WORLD').upper()[:14], 'source': st.get('source') or ''})
 segs.append({'kind': 'outro', 'say': S.get('outro') or ("That's your briefing. Follow the page for the next one!" if not SHORT
-             else 'Watch the full bulletin on our page. Follow for daily world news!'), 'emoji': ['💬', '👍'], 'img': 0})
+             else 'Watch the full bulletin on our page. Follow for daily world news!'), 'emoji': ['👍']})
 
 
 # ───────────────────────── 2) lời đọc + mốc từng từ ─────────────────────────
@@ -104,9 +98,7 @@ for i, s in enumerate(segs):
         for w in ws:
             dd = d * (len(w) + 2) / tot; words.append((t, t + dd, w)); t += dd
     lead = 0.5 if s['kind'] == 'intro' else 0.35
-    extra = 0.6
-    if s['kind'] == 'intro':                     # đủ thời gian cho danh sách hiện hết
-        extra = max(0.6, 1.4 + 0.75 * N - d)
+    extra = max(0.6, 1.0 + 0.6 * N - d) if s['kind'] == 'intro' else 0.6
     s.update(audio=a, words=words, lead=lead, dur=lead + d + extra)
 TOTAL = sum(s['dur'] for s in segs)
 t0 = 0
@@ -116,19 +108,23 @@ log('Tổng thời lượng', round(TOTAL, 1), 's; giọng', VOICE, RATE, '; đo
 
 
 # ───────────────────────── 3) ảnh ─────────────────────────
-def get_img(url, page=''):
+def fetch(url, page=''):
     if OFFLINE and os.path.exists(url):
-        return Image.open(url).convert('RGB')
+        return open(url, 'rb').read()
     r = None
     for hd in (dict(UA, Referer=page) if page else UA, UA, {'User-Agent': 'facebookexternalhit/1.1'}):
         try:
-            r = requests.get(url, headers=hd, timeout=30)
+            r = requests.get(url, headers=hd, timeout=40)
             if r.ok and len(r.content) > 5000:
                 break
         except Exception as e:
-            log('ảnh thử lại', e)
+            log('tải lại', e)
     r.raise_for_status()
-    im = Image.open(io.BytesIO(r.content)).convert('RGB')
+    return r.content
+
+
+def get_img(url, page=''):
+    im = Image.open(io.BytesIO(fetch(url, page))).convert('RGB')
     if im.width < 400 or im.height < 250:
         raise ValueError('ảnh quá nhỏ')
     return im
@@ -145,6 +141,17 @@ if ARTICLE_PHOTOS:
                 log('Ảnh lỗi', st.get('image'), e)
 log('Ảnh dùng được:', len(IMGS), '/', N)
 
+# ảnh danh sách bản tin (đúng mẫu đang dùng, dựng bằng Slides trong Apps Script)
+LIST_PNG = None
+_lp = str(P.get('list_png') or S.get('list_png') or '').strip()
+if _lp:
+    try:
+        src = _lp if (OFFLINE and os.path.exists(_lp)) else f'https://drive.usercontent.google.com/download?id={_lp}&export=download&confirm=t'
+        LIST_PNG = Image.open(io.BytesIO(fetch(src))).convert('RGB')
+        log('Đã tải ảnh danh sách bản tin', LIST_PNG.size)
+    except Exception as e:
+        log('Không tải được ảnh danh sách:', e)
+
 
 def cover(im, w, h):
     sc = max(w / im.width, h / im.height)
@@ -153,94 +160,25 @@ def cover(im, w, h):
     return im.crop((x, y, x + w, y + h))
 
 
-BW, BH = int(W * 1.14), int(H * 1.14)
-
-# ───────────────────────── 4) emoji (Twemoji) ─────────────────────────
-_emo_cache = {}
-
-
-def emoji_img(ch, size):
-    key = (ch, size)
-    if key in _emo_cache:
-        return _emo_cache[key]
-    im = None
-    cps = [f'{ord(c):x}' for c in ch]
-    names = ['-'.join(cps), '-'.join(c for c in cps if c != 'fe0f')]
-    if os.environ.get('NO_EMOJI') != '1':
-        import cairosvg
-        for nm in dict.fromkeys(names):
-            for base in ('https://raw.githubusercontent.com/jdecked/twemoji/main/assets/svg/',
-                         'https://cdn.jsdelivr.net/gh/jdecked/twemoji@latest/assets/svg/'):
-                try:
-                    r = requests.get(base + nm + '.svg', timeout=20)
-                    if r.ok and b'<svg' in r.content[:300]:
-                        png = cairosvg.svg2png(bytestring=r.content, output_width=size, output_height=size)
-                        im = Image.open(io.BytesIO(png)).convert('RGBA'); break
-                except Exception as e:
-                    log('emoji lỗi', ch, e)
-            if im:
-                break
-    if im is None:
-        im = Image.new('RGBA', (size, size)); d = ImageDraw.Draw(im)
-        d.ellipse([4, 4, size - 4, size - 4], fill=ACC + (235,))
-    _emo_cache[key] = im
-    return im
-
-
-def make_bg(idx, emoji=None, use_img=True):
-    if use_img and idx in IMGS:
-        im = IMGS[idx]
-        blur = cover(im, BW, BH).filter(ImageFilter.GaussianBlur(30))
-        blur.paste(cover(im, BW, int(BH * 0.58)), (0, int(BH * 0.08)))
-        return blur
-    c0, c1, c2 = TH['pal'][idx % len(TH['pal'])]
-    sw, sh = BW // 4, BH // 4
-    g = Image.new('RGB', (sw, sh)); px = g.load()
-    for y in range(sh):
-        for x in range(sw):
-            k = min(1, max(0, (x / sw) * 0.3 + (y / sh) * 0.7))
-            px[x, y] = tuple(int(c1[j] * (1 - k) + c0[j] * k) for j in range(3))
-    glow = Image.new('RGBA', (sw, sh)); gd = ImageDraw.Draw(glow)
-    r = random.Random(idx * 11 + 5)
-    for _ in range(5):
-        cx, cy, rad = r.randint(0, sw), r.randint(0, int(sh * 0.7)), r.randint(sw // 6, sw // 2)
-        gd.ellipse([cx - rad, cy - rad, cx + rad, cy + rad], fill=c2 + (60,))
-    glow = glow.filter(ImageFilter.GaussianBlur(sw // 10))
-    g = g.convert('RGBA'); g.alpha_composite(glow)
-    g = g.resize((BW, BH), Image.BICUBIC)
-    if emoji:
-        try:
-            big = emoji_img(emoji, 520).copy()
-            big.putalpha(big.getchannel('A').point(lambda v: int(v * 0.25)))
-            g.alpha_composite(big, ((BW - 520) // 2, int(BH * 0.16)))
-        except Exception as e:
-            log('emoji nền lỗi', e)
-    return g.convert('RGB')
-
-
-SHADE = Image.new('RGBA', (W, H)); _d = ImageDraw.Draw(SHADE)
-tr, tg, tb = TH['tint']
-for y in range(H):
-    k = y / H
-    a = int(90 + 70 * max(0, (0.3 - k) / 0.3)) if k < 0.38 else int(90 + 150 * min(1, (k - 0.38) / 0.22))
-    _d.line([(0, y), (W, y)], fill=(tr, tg, tb, min(a, 236)))
-
-# ───────────────────────── 5) chữ ─────────────────────────
-F_TITLE = FONT('Poppins-ExtraBold', 74)
-F_BIG = FONT('Poppins-ExtraBold', 92)
-F_LIST = FONT('Poppins-SemiBold', 40)
-F_NUM = FONT('Poppins-ExtraBold', 38)
-F_SUB = FONT('Poppins-Bold', 48)
-F_LABEL = FONT('Poppins-Bold', 34)
-F_SMALL = FONT('Poppins-Medium', 28)
-F_BRAND = FONT('BeVietnamPro-ExtraBold', 32)
-F_TICK = FONT('Poppins-SemiBold', 32)
+# ───────────────────────── 4) chữ ─────────────────────────
+F_ED = FONT('BeVietnamPro-ExtraBold', 70)
+F_VI = FONT('BeVietnamPro-Bold', 50)
+F_EN = FONT('Poppins-SemiBold', 34)
+F_ROW = FONT('BeVietnamPro-SemiBold', 30)
+F_ROWN = FONT('BeVietnamPro-ExtraBold', 26)
+F_NUM = FONT('BeVietnamPro-ExtraBold', 66)
+F_PILL = FONT('BeVietnamPro-ExtraBold', 24)
+F_DATE = FONT('BeVietnamPro-Medium', 28)
+F_SUB = FONT('Poppins-Bold', 44)
+F_SMALL = FONT('BeVietnamPro-Medium', 26)
+F_TICK = FONT('Poppins-SemiBold', 30)
+F_BIG = FONT('BeVietnamPro-ExtraBold', 76)
 
 _FIX = str.maketrans({'\u2010': '-', '\u2011': '-', '\u2012': '-', '\u2013': '–', '\u2015': '—', '\u00a0': ' ',
                       '\u202f': ' ', '\u2009': ' ', '\u200b': '', '\u2060': ''})
 
 
-def wrap_rich(text, font, maxw):
+def wrap(text, font, maxw):
     text = str(text).translate(_FIX)
     toks, hl = [], False
     for part in re.split(r'(\*)', text):
@@ -260,28 +198,29 @@ def wrap_rich(text, font, maxw):
     return lines
 
 
-def text_block(text, font, maxw, align='left', color=(255, 255, 255), shadow=True, lh=1.12, maxlines=None):
-    lines = wrap_rich(text, font, maxw)
+def text_block(text, font, maxw, align='left', color=(255, 255, 255), hl=None, shadow=False, lh=1.15, maxlines=None):
+    lines = wrap(text, font, maxw)
     if maxlines and len(lines) > maxlines:
-        lines = lines[:maxlines]; lines[-1] = lines[-1][:-1] + [(lines[-1][-1][0].rstrip('.,;:') + '…', lines[-1][-1][1])] if len(lines[-1]) > 1 else lines[-1]
+        lines = lines[:maxlines]
+        w, h = lines[-1][-1]; lines[-1][-1] = (w.rstrip('.,;:') + '…', h)
     asc, desc = font.getmetrics(); lhpx = int((asc + desc) * lh)
-    img = Image.new('RGBA', (maxw + 20, lhpx * len(lines) + 20)); d = ImageDraw.Draw(img)
+    img = Image.new('RGBA', (maxw + 20, lhpx * len(lines) + 16)); d = ImageDraw.Draw(img)
     sp = font.getlength(' ')
     for li, ln in enumerate(lines):
         lw = sum(font.getlength(w) for w, _ in ln) + sp * (len(ln) - 1)
-        x = 10 + ((maxw - lw) / 2 if align == 'center' else 0); y = 10 + li * lhpx
+        x = 10 + ((maxw - lw) / 2 if align == 'center' else 0); y = 8 + li * lhpx
         for w, h in ln:
             if shadow:
-                d.text((x + 4, y + 5), w, font=font, fill=(0, 0, 0, 170))
-            d.text((x, y), w, font=font, fill=ACC if h else color)
+                d.text((x + 3, y + 4), w, font=font, fill=(0, 0, 0, 160))
+            d.text((x, y), w, font=font, fill=(hl or ACC) if h else color)
             x += font.getlength(w) + sp
     return img
 
 
-def pill(text, font, bg, fg, padx=22, pady=10):
+def pill(text, font, bg, fg, padx=18, pady=8, radius=None):
     w = int(font.getlength(text)) + padx * 2; asc, desc = font.getmetrics(); h = asc + desc + pady * 2
     im = Image.new('RGBA', (w, h)); d = ImageDraw.Draw(im)
-    d.rounded_rectangle([0, 0, w - 1, h - 1], radius=h // 2, fill=bg)
+    d.rounded_rectangle([0, 0, w - 1, h - 1], radius=h // 2 if radius is None else radius, fill=bg)
     d.text((padx, pady - 2), text, font=font, fill=fg)
     return im
 
@@ -298,102 +237,32 @@ def ease_out_back(x):
     return 1 + c3 * (x - 1) ** 3 + c1 * (x - 1) ** 2
 
 
-# ───────────────────────── 6) trang trí ─────────────────────────
-def frame_corners():
-    im = Image.new('RGBA', (W, H)); d = ImageDraw.Draw(im)
-    L, t, m = 70, 6, 26
-    col = ACC + (210,)
-    for (x, y, sx, sy) in ((m, m, 1, 1), (W - m, m, -1, 1), (m, H - m, 1, -1), (W - m, H - m, -1, -1)):
-        d.line([(x, y), (x + sx * L, y)], fill=col, width=t)
-        d.line([(x, y), (x, y + sy * L)], fill=col, width=t)
-    if VAR == 1:                                  # biến thể: dải sọc chéo mảnh ở đầu
-        for k in range(-H, W, 38):
-            d.line([(k, 0), (k + 120, 120)], fill=ACC + (22,), width=8)
-    elif VAR == 2:                                # biến thể: đường kẻ ngang mảnh
-        for y in range(200, 520, 64):
-            d.line([(60, y), (W - 60, y)], fill=(255, 255, 255, 14), width=2)
+# ───────────────────────── 5) emoji ─────────────────────────
+_emo_cache = {}
+
+
+def emoji_img(ch, size):
+    key = (ch, size)
+    if key in _emo_cache:
+        return _emo_cache[key]
+    im = None
+    cps = [f'{ord(c):x}' for c in ch]
+    names = ['-'.join(cps), '-'.join(c for c in cps if c != 'fe0f')]
+    if os.environ.get('NO_EMOJI') != '1':
+        import cairosvg
+        for nm in dict.fromkeys(names):
+            try:
+                r = requests.get('https://raw.githubusercontent.com/jdecked/twemoji/main/assets/svg/' + nm + '.svg', timeout=20)
+                if r.ok and b'<svg' in r.content[:300]:
+                    png = cairosvg.svg2png(bytestring=r.content, output_width=size, output_height=size)
+                    im = Image.open(io.BytesIO(png)).convert('RGBA'); break
+            except Exception as e:
+                log('emoji lỗi', ch, e)
+    if im is None:
+        im = Image.new('RGBA', (size, size)); d = ImageDraw.Draw(im)
+        d.ellipse([4, 4, size - 4, size - 4], fill=ACC + (235,))
+    _emo_cache[key] = im
     return im
-
-
-CORNERS = frame_corners()
-
-# hạt trang trí
-PARTS = []
-for k in range(46 if TH['fx'] == 'stars' else 30):
-    PARTS.append(dict(x=rnd.uniform(0, W), y=rnd.uniform(0, H * (0.72 if TH['fx'] == 'stars' else 1.0)),
-                      r=rnd.uniform(2, 5) if TH['fx'] == 'stars' else rnd.uniform(8, 26),
-                      sp=rnd.uniform(0.6, 1.6), ph=rnd.uniform(0, 6.28), vy=rnd.uniform(14, 40)))
-
-
-def draw_particles(layer, t):
-    d = ImageDraw.Draw(layer)
-    for p in PARTS:
-        if TH['fx'] == 'stars':
-            a = int(60 + 170 * (0.5 + 0.5 * math.sin(t * 2.4 * p['sp'] + p['ph'])))
-            x, y, r = p['x'], p['y'], p['r']
-            d.ellipse([x - r, y - r, x + r, y + r], fill=(255, 255, 255, a))
-            if p['r'] > 4.2:                     # sao lớn có tia
-                d.line([(x - 3 * r, y), (x + 3 * r, y)], fill=(255, 255, 255, a // 3), width=2)
-                d.line([(x, y - 3 * r), (x, y + 3 * r)], fill=(255, 255, 255, a // 3), width=2)
-        else:
-            y = (p['y'] - p['vy'] * t) % (H + 60) - 30
-            x = p['x'] + 18 * math.sin(t * 0.7 * p['sp'] + p['ph'])
-            a = int(26 + 30 * (0.5 + 0.5 * math.sin(t * 1.3 * p['sp'] + p['ph'])))
-            r = p['r']
-            d.ellipse([x - r, y - r, x + r, y + r], fill=ACC + (a,))
-
-
-# dải chữ chạy ở chân video
-TICK_TXT = '   •   '.join(st['headline'] for st in stories) + '   •   '
-_tw = int(F_TICK.getlength(TICK_TXT)) + 10
-TICK = Image.new('RGBA', (_tw * 2, 56))
-_td = ImageDraw.Draw(TICK)
-for k in range(2):
-    _td.text((k * _tw, 8), TICK_TXT.translate(_FIX), font=F_TICK, fill=(255, 255, 255, 235))
-TICK_LABEL = pill('WORLD NEWS', F_LABEL, ACC2 + (255,), (255, 255, 255), padx=18, pady=6)
-TICK_Y = H - 96
-
-
-def draw_ticker(frame, t):
-    d = ImageDraw.Draw(frame)
-    d.rectangle([0, TICK_Y, W, TICK_Y + 64], fill=(0, 0, 0, 175))
-    d.rectangle([0, TICK_Y, W, TICK_Y + 3], fill=ACC + (255,))
-    off = int(t * 120) % _tw
-    lx = TICK_LABEL.width + 34
-    strip = TICK.crop((off, 0, off + W - lx, 56))
-    frame.alpha_composite(strip, (lx, TICK_Y + 6))
-    frame.alpha_composite(TICK_LABEL, (16, TICK_Y + 6))
-
-
-def sweep(img, k):
-    """Vệt sáng chéo lướt qua chữ (k: 0→1)."""
-    if k <= 0 or k >= 1:
-        return img
-    w, h = img.size
-    band = Image.new('L', (w, h), 0); bd = ImageDraw.Draw(band)
-    cx = -200 + (w + 400) * k
-    for j in range(-60, 61, 6):
-        a = int(150 * (1 - abs(j) / 60))
-        bd.polygon([(cx + j, 0), (cx + j + 6, 0), (cx + j + 6 - h * 0.4, h), (cx + j - h * 0.4, h)], fill=a)
-    band = ImageChops.multiply(band, img.getchannel('A'))
-    out = img.copy()
-    out.alpha_composite(Image.merge('RGBA', (Image.new('L', (w, h), 255),) * 3 + (band,)))
-    return out
-
-
-SLOTS = [(170, 440), (930, 660), (560, 430), (180, 700), (760, 580)]
-
-
-def plan_emojis(s):
-    if s['kind'] == 'intro':
-        return []
-    em = [e for e in (s['emoji'] or []) if e][:2]
-    spots = SLOTS[:]; rnd.shuffle(spots)
-    if s['kind'] == 'outro':
-        spots = [(220, 1200), (860, 1200)]
-    return [{'e': e, 'x': spots[k][0], 'y': spots[k][1], 'size': rnd.choice([140, 160, 180]),
-             'delay': 0.3 + 0.6 * k, 'fx': rnd.choice(['bob', 'wiggle', 'pulse']), 'ph': rnd.random() * 6.28}
-            for k, e in enumerate(em)]
 
 
 def draw_emojis(frame, plan, t):
@@ -404,7 +273,7 @@ def draw_emojis(frame, plan, t):
         sc, ang, dy = ease_out_back(min(1, lt / 0.45)), 0, 0
         w = lt * 2 * math.pi
         if p['fx'] == 'bob':
-            dy = 16 * math.sin(w * 0.9 + p['ph'])
+            dy = 14 * math.sin(w * 0.9 + p['ph'])
         elif p['fx'] == 'wiggle':
             ang = 11 * math.sin(w * 1.3 + p['ph'])
         else:
@@ -416,14 +285,79 @@ def draw_emojis(frame, plan, t):
         frame.alpha_composite(im, (int(p['x'] - im.width / 2), int(p['y'] + dy - im.height / 2)))
 
 
+# ───────────────────────── 6) trang trí ─────────────────────────
+PARTS = []
+for k in range(40 if TH['fx'] == 'stars' else 22):
+    PARTS.append(dict(x=rnd.uniform(0, W), y=rnd.uniform(0, H), r=rnd.uniform(1.5, 4) if TH['fx'] == 'stars' else rnd.uniform(8, 22),
+                      sp=rnd.uniform(0.6, 1.6), ph=rnd.uniform(0, 6.28), vy=rnd.uniform(12, 34)))
+
+
+def draw_particles(d, t, ymin=0):
+    for p in PARTS:
+        if TH['fx'] == 'stars':
+            if p['y'] < ymin:
+                continue
+            a = int(40 + 150 * (0.5 + 0.5 * math.sin(t * 2.4 * p['sp'] + p['ph'])))
+            x, y, r = p['x'], p['y'], p['r']
+            d.ellipse([x - r, y - r, x + r, y + r], fill=(255, 255, 255, a))
+            if r > 3.3:
+                d.line([(x - 3 * r, y), (x + 3 * r, y)], fill=(255, 255, 255, a // 3), width=2)
+                d.line([(x, y - 3 * r), (x, y + 3 * r)], fill=(255, 255, 255, a // 3), width=2)
+        else:
+            y = (p['y'] - p['vy'] * t) % (H + 60) - 30
+            if y < ymin:
+                continue
+            x = p['x'] + 16 * math.sin(t * 0.7 * p['sp'] + p['ph'])
+            a = int(14 + 22 * (0.5 + 0.5 * math.sin(t * 1.3 * p['sp'] + p['ph'])))
+            r = p['r']
+            d.ellipse([x - r, y - r, x + r, y + r], fill=ACC2 + (a,))
+
+
+def sweep_band(w, h, k, strength=150, width=60):
+    band = Image.new('L', (w, h), 0); bd = ImageDraw.Draw(band)
+    cx = -250 + (w + 500) * k
+    for j in range(-width, width + 1, 6):
+        a = int(strength * (1 - abs(j) / width))
+        bd.polygon([(cx + j, 0), (cx + j + 6, 0), (cx + j + 6 - h * 0.35, h), (cx + j - h * 0.35, h)], fill=a)
+    return band
+
+
+def sweep(img, k):
+    if k <= 0 or k >= 1:
+        return img
+    w, h = img.size
+    band = ImageChops.multiply(sweep_band(w, h, k), img.getchannel('A'))
+    out = img.copy()
+    out.alpha_composite(Image.merge('RGBA', (Image.new('L', (w, h), 255),) * 3 + (band,)))
+    return out
+
+
+TICK_TXT = '   •   '.join(st['headline'] for st in stories) + '   •   '
+_tw = int(F_TICK.getlength(TICK_TXT)) + 10
+TICK = Image.new('RGBA', (_tw * 2, 52)); _td = ImageDraw.Draw(TICK)
+for k in range(2):
+    _td.text((k * _tw, 8), TICK_TXT.translate(_FIX), font=F_TICK, fill=(255, 255, 255, 230))
+TICK_LABEL = pill('WORLD NEWS', F_PILL, ACC + (255,), NAVY, padx=16, pady=8)
+TICK_Y = H - 84
+
+
+def draw_ticker(frame, t):
+    d = ImageDraw.Draw(frame)
+    d.rectangle([0, TICK_Y, W, H], fill=tuple(int(c * 0.6) for c in NAVY) + (255,))
+    d.rectangle([0, TICK_Y, W, TICK_Y + 3], fill=ACC + (255,))
+    off = int(t * 110) % _tw
+    lx = TICK_LABEL.width + 30
+    frame.alpha_composite(TICK.crop((off, 0, off + W - lx, 52)), (lx, TICK_Y + 14))
+    frame.alpha_composite(TICK_LABEL, (14, TICK_Y + 14))
+
+
 # ───────────────────────── 7) ô người dẫn (góc trên phải) ─────────────────────────
-HOST_VID = None
-HOST_POS = None
+HOST_VID, HOST_POS = None, None
 try:
     import hostcard
     _hv = hostcard.host_path(VOICE) or ''
     if os.path.exists(_hv) and str(P.get('host', '1')) != '0':
-        _w, _h = 240, 283
+        _w, _h = 230, 271
         raw = subprocess.check_output(['ffmpeg', '-loglevel', 'error', '-i', _hv, '-an', '-vf', f'scale={_w}:{_h},fps={FPS}',
                                        '-f', 'rawvideo', '-pix_fmt', 'rgb24', '-'])
         n = len(raw) // (_w * _h * 3)
@@ -435,74 +369,136 @@ try:
             t_ = _base.copy(); t_.alpha_composite(fr, (6, 6)); t_.alpha_composite(_pill, (12, 6 + _h - _pill.height - 8)); HOST_VID.append(t_)
         if len(HOST_VID) > 2:
             HOST_VID = HOST_VID + HOST_VID[-2:0:-1]
-        HOST_POS = (W - 40 - HOST_VID[0].width, 150)
+        HOST_POS = (W - 34 - HOST_VID[0].width, 64)
         log('Đã nạp video người dẫn:', os.path.basename(_hv), n, 'khung')
 except Exception as e:
     log('Không nạp được video người dẫn:', e); HOST_VID = None
 
-# ───────────────────────── 8) lớp tĩnh từng đoạn ─────────────────────────
-BRAND = pill('DẠO QUANH THẾ GIỚI', F_BRAND, ACC + (255,), INK)
-EDPILL = pill(TH['name'], F_LABEL, (255, 255, 255, 40), (255, 255, 255, 240))
-DATE_TXT = (S.get('date') or NOW.strftime('%d %b %Y')).upper()
+# ───────────────────────── 8) bố cục theo mẫu cũ ─────────────────────────
+HERO_H = 700
+PILL_BRAND = pill('DẠO QUANH THẾ GIỚI', F_PILL, ACC + (255,), NAVY, radius=6)
+ED_IMG = text_block(ED_NAME, F_ED, 1000, shadow=True)
+DATE_IMG = text_block(ED_DATE, F_DATE, 600, color=(225, 232, 245))
 
 
-def list_rows(maxw):
-    rows = []
-    for i, st in enumerate(stories):
-        tb = text_block(st['headline'], F_LIST, maxw, shadow=True, lh=1.08, maxlines=2)
-        rows.append(tb)
-    return rows
+def hero_over():
+    """Lớp phủ trên ảnh đầu trang: tối dần xuống + nhãn cam + tên bản tin + ngày (như mẫu)."""
+    o = Image.new('RGBA', (W, HERO_H)); d = ImageDraw.Draw(o)
+    for y in range(HERO_H):
+        k = max(0, (y - 230) / (HERO_H - 230))
+        d.line([(0, y), (W, y)], fill=NAVY + (int(235 * k ** 1.3),))
+    y0 = HERO_H - 30 - DATE_IMG.height - ED_IMG.height - PILL_BRAND.height - 10
+    o.alpha_composite(PILL_BRAND, (44, y0))
+    o.alpha_composite(ED_IMG, (30, y0 + PILL_BRAND.height + 6))
+    o.alpha_composite(DATE_IMG, (32, y0 + PILL_BRAND.height + 6 + ED_IMG.height - 8))
+    return o
 
 
-LIST_W = 860
-ROWS = list_rows(LIST_W)
-NUMS = []
-for i in range(N):
-    im = Image.new('RGBA', (66, 66)); d = ImageDraw.Draw(im)
-    d.ellipse([0, 0, 65, 65], fill=ACC + (255,))
-    tw = F_NUM.getlength(str(i + 1)); d.text(((66 - tw) / 2, 6), str(i + 1), font=F_NUM, fill=INK)
-    NUMS.append(im)
-GAP = 26
-LIST_H = sum(r.height for r in ROWS) + GAP * (N - 1)
-LIST_Y = max(600, 1330 - LIST_H) if N > 4 else 700
+HERO_OVER = hero_over()
 
+
+def hero_src(idx, emoji='🌍'):
+    if idx in IMGS:
+        return cover(IMGS[idx], int(W * 1.12), int(HERO_H * 1.12))
+    g = Image.new('RGB', (int(W * 1.12), int(HERO_H * 1.12)), TH['card']); d = ImageDraw.Draw(g)
+    for y in range(g.height):
+        k = y / g.height
+        d.line([(0, y), (g.width, y)], fill=tuple(int(TH['card'][j] * (1 - k) + NAVY[j] * k) for j in range(3)))
+    try:
+        e = emoji_img(emoji, 420).copy(); e.putalpha(e.getchannel('A').point(lambda v: int(v * 0.35)))
+        g.paste(e, ((g.width - 420) // 2, 60), e)
+    except Exception:
+        pass
+    return g
+
+
+def num_box(n, size, active):
+    im = Image.new('RGBA', (size, size)); d = ImageDraw.Draw(im)
+    d.rounded_rectangle([0, 0, size - 1, size - 1], radius=size // 7, fill=(ACC if active else (20, 50, 100)) + (255,))
+    f = F_NUM if size > 80 else F_ROWN
+    tw = f.getlength(str(n)); asc, desc = f.getmetrics()
+    d.text(((size - tw) / 2, (size - asc - desc) / 2 - 2), str(n), font=f, fill=(255, 255, 255))
+    return im
+
+
+def mini_list(cur, y0):
+    """Danh sách rút gọn các tin, tin đang đọc tô sáng (giống thẻ trong mẫu)."""
+    layer = Image.new('RGBA', (W, H)); d = ImageDraw.Draw(layer)
+    rh, gap = 64, 12
+    for k, st in enumerate(stories):
+        y = y0 + k * (rh + gap)
+        on = k == cur
+        d.rounded_rectangle([40, y, W - 40, y + rh], radius=12, fill=(CARD if on else tuple(int(c * 0.8 + 6) for c in CARD)) + (255 if on else 150,))
+        if on:
+            d.rounded_rectangle([40, y, 50, y + rh], radius=5, fill=ACC + (255,))
+        layer.alpha_composite(num_box(k + 1, 44, on), (64, y + 10))
+        tb = text_block(st['vi'], F_ROW, 860, color=(255, 255, 255) if on else (200, 210, 228), maxlines=1, lh=1.0)
+        layer.alpha_composite(tb, (118, y + 8))
+    return layer, y0 + N * (rh + gap)
+
+
+SUB_Y = 1700
+segs_static = []
 for si, s in enumerate(segs):
-    s['bg'] = make_bg(s['img'], (s['emoji'] or ['🌍'])[0], use_img=(s['kind'] == 'story'))
-    s['zoom_in'] = si % 2 == 0; s['pan'] = rnd.choice([-1, 1])
-    st = Image.new('RGBA', (W, H)); st.alpha_composite(SHADE); st.alpha_composite(CORNERS)
-    st.alpha_composite(BRAND, (54, 72))
-    st.alpha_composite(EDPILL, (54, 72 + BRAND.height + 14))
-    st.alpha_composite(text_block(DATE_TXT, F_SMALL, 400, color=(235, 238, 245), shadow=False),
-                       (60 + EDPILL.width + 10, 72 + BRAND.height + 18))
-    if s['kind'] == 'intro':
-        s['head'] = text_block(('TOP %d STORIES' % N), F_BIG, 980)
-        s['head_y'] = LIST_Y - s['head'].height - 30
-    elif s['kind'] == 'story':
-        i = s['i']
-        s['label_img'] = pill(f"STORY {i + 1}/{N}  ·  {s['tag']}", F_LABEL, ACC2 + (255,), (255, 255, 255))
-        s['title_img'] = text_block(s['show'], F_TITLE, 970, maxlines=4)
-        s['title_y'] = 860
+    s['zoom_in'] = si % 2 == 0
+    if s['kind'] == 'story':
+        i = s['i']; st = stories[i]
+        s['hero'] = hero_src(i, (s['emoji'] or ['🌍'])[0])
+        base = Image.new('RGBA', (W, H), NAVY + (255,)); d = ImageDraw.Draw(base)
+        d.rectangle([0, HERO_H, W, HERO_H + 6], fill=ACC + (255,))
+        vi = text_block(st['vi'], F_VI, 740, maxlines=3, lh=1.12)
+        en = text_block(st['headline'], F_EN, 740, color=ACC, maxlines=2, lh=1.1)
+        ch = max(190, vi.height + en.height + 56)
+        y0 = HERO_H + 40
+        d.rounded_rectangle([40, y0, W - 40, y0 + ch], radius=18, fill=CARD + (255,))
+        base.alpha_composite(num_box(i + 1, 120, True), (64, y0 + 30))
+        s['vi_img'], s['vi_pos'] = vi, (206, y0 + 22)
+        base.alpha_composite(en, (206, y0 + 22 + vi.height + 6))
+        tagp = pill(f"TIN {i + 1}/{N}  ·  {s['tag']}", F_PILL, ACC2 + (255,), NAVY)
+        s['tag_img'] = tagp
+        ml, yend = mini_list(i, y0 + ch + 36)
+        base.alpha_composite(ml)
         if s['source']:
-            st.alpha_composite(text_block('Source: ' + s['source'][:40], F_SMALL, 700, color=(215, 220, 230), shadow=False),
-                               (44, TICK_Y - 56))
-        # chấm tiến độ các tin (bên trái, giữa màn hình)
-        dd = ImageDraw.Draw(st)
-        for k in range(N):
-            y = 560 + k * 34
-            if k == i:
-                dd.rounded_rectangle([30, y - 4, 44, y + 22], radius=7, fill=ACC + (255,))
-            else:
-                dd.ellipse([31, y + 3, 43, y + 15], fill=(255, 255, 255, 110))
+            base.alpha_composite(text_block('Nguồn: ' + s['source'][:40], F_SMALL, 700, color=(170, 185, 210)), (36, yend + 2))
+        s['base'] = base
+        s['emo'] = [{'e': e, 'x': [985, 540][k], 'y': [y0 + ch - 50, 330][k], 'size': [86, 150][k], 'delay': 0.4 + 0.6 * k,
+                     'fx': rnd.choice(['bob', 'wiggle', 'pulse']), 'ph': rnd.random() * 6.28} for k, e in enumerate(s['emoji'][:2])]
         if i + 1 < N:
-            s['next_img'] = pill('NEXT ▸ ' + (stories[i + 1]['headline'][:46] + ('…' if len(stories[i + 1]['headline']) > 46 else '')),
-                                 F_SMALL, (0, 0, 0, 170), (255, 255, 255, 235), padx=18, pady=8)
+            nx = stories[i + 1]['vi']
+            s['next_img'] = pill('TIẾP THEO ▸ ' + (nx[:40] + ('…' if len(nx) > 40 else '')), F_SMALL, (0, 0, 0, 170), (255, 255, 255, 235))
+    elif s['kind'] == 'intro':
+        if LIST_PNG is not None:
+            s['full'] = cover(LIST_PNG, int(W * 1.03), int(H * 1.03))
+        else:
+            s['hero'] = hero_src(0)
+            base = Image.new('RGBA', (W, H), NAVY + (255,)); d = ImageDraw.Draw(base)
+            d.rectangle([0, HERO_H, W, HERO_H + 6], fill=ACC + (255,))
+            rows = Image.new('RGBA', (W, H)); y = HERO_H + 40
+            for k, st in enumerate(stories):
+                tb = text_block(st['vi'], F_VI if N <= 4 else FONT('BeVietnamPro-Bold', 40), 800, maxlines=2)
+                hgt = max(110, tb.height + 30)
+                d.rounded_rectangle([40, y, W - 40, y + hgt], radius=16, fill=CARD + (255,))
+                base.alpha_composite(num_box(k + 1, 84, k == 0), (60, y + (hgt - 84) // 2))
+                base.alpha_composite(tb, (164, y + (hgt - tb.height) // 2))
+                y += hgt + 16
+            s['base'] = base
+        s['emo'] = []
     else:
-        s['head'] = text_block("THAT'S YOUR BRIEFING" if not SHORT else 'FULL BULLETIN ON OUR PAGE', F_BIG, 980, align='center')
-        s['head_y'] = 640
-        st.alpha_composite(text_block('Follow for a world briefing every morning & evening  ·  Sources in the comments',
-                                      F_SMALL, 940, align='center', color=(230, 235, 245)), (60, 1000))
-    s['static'] = st
-    s['emo'] = plan_emojis(s)
+        s['hero'] = hero_src(0)
+        base = Image.new('RGBA', (W, H), NAVY + (255,)); d = ImageDraw.Draw(base)
+        d.rectangle([0, HERO_H, W, HERO_H + 6], fill=ACC + (255,))
+        t1 = text_block('CẢM ƠN BẠN ĐÃ THEO DÕI' if not SHORT else 'XEM ĐẦY ĐỦ BẢN TIN TRÊN TRANG', F_BIG, 980, align='center', lh=1.1)
+        base.alpha_composite(t1, ((W - t1.width) // 2, 840))
+        t2 = text_block("Thanks for watching!" if not SHORT else 'Full bulletin on our page', F_EN, 900, align='center', color=ACC)
+        yy = 840 + t1.height + 10
+        base.alpha_composite(t2, ((W - t2.width) // 2, yy))
+        d.rectangle([W // 2 - 70, yy + 90, W // 2 + 70, yy + 96], fill=ACC + (255,))
+        t3 = text_block('Đọc chi tiết từng tin trên trang Dạo quanh thế giới', F_ROW, 980, align='center', color=ACC)
+        base.alpha_composite(t3, ((W - t3.width) // 2, yy + 120))
+        t4 = text_block('facebook.com/warkaroundtheworld  ·  Nguồn tin ở bình luận đầu tiên', F_SMALL, 980, align='center', color=(200, 210, 228))
+        base.alpha_composite(t4, ((W - t4.width) // 2, yy + 175))
+        s['base'] = base
+        s['emo'] = [{'e': '👍', 'x': 540, 'y': 360, 'size': 170, 'delay': 0.4, 'fx': 'pulse', 'ph': 0}]
     grp, cur = [], []
     for w in s['words']:
         cur.append(w)
@@ -513,8 +509,6 @@ for si, s in enumerate(segs):
     s['subs'] = grp; s['subcache'] = {}
 log('Đã dựng lớp tĩnh')
 
-SUB_Y = 1520                                     # dòng phụ đề tiếng Anh (lời đọc)
-
 
 def sub_img(s, gi, wi):
     key = (gi, wi)
@@ -522,12 +516,22 @@ def sub_img(s, gi, wi):
         return s['subcache'][key]
     grp = s['subs'][gi]
     text = ' '.join(('*' + w[2] + '*') if k == wi else w[2] for k, w in enumerate(grp))
-    tb = text_block(text, F_SUB, 940, align='center', shadow=False)
-    box = Image.new('RGBA', (tb.width + 40, tb.height + 16)); d = ImageDraw.Draw(box)
-    d.rounded_rectangle([0, 0, box.width - 1, box.height - 1], radius=26, fill=(0, 0, 0, 170))
-    box.alpha_composite(tb, (20, 8))
+    tb = text_block(text, F_SUB, 960, align='center')
+    box = Image.new('RGBA', (tb.width + 36, tb.height + 12)); d = ImageDraw.Draw(box)
+    d.rounded_rectangle([0, 0, box.width - 1, box.height - 1], radius=24, fill=(0, 0, 0, 175))
+    box.alpha_composite(tb, (18, 6))
     s['subcache'][key] = box
     return box
+
+
+def hero_frame(s, k):
+    src = s['hero']
+    z = 1.0 + 0.1 * (k if s['zoom_in'] else 1 - k)
+    cw, ch = int(src.width / z / 1.12 * 1.0), int(src.height / z / 1.12)
+    cw, ch = max(cw, W), max(ch, HERO_H)
+    cw, ch = min(cw, src.width), min(ch, src.height)
+    cx = (src.width - cw) * (0.5 + 0.4 * (k - 0.5) * (1 if s['zoom_in'] else -1)); cy = (src.height - ch) / 2
+    return src.crop((int(cx), int(cy), int(cx) + cw, int(cy) + ch)).resize((W, HERO_H), Image.BILINEAR)
 
 
 # ───────────────────────── 9) dựng khung ─────────────────────────
@@ -542,44 +546,38 @@ for fi in range(NF):
     while si < len(segs) - 1 and t >= segs[si + 1]['t0']:
         si += 1
     s = segs[si]; lt = t - s['t0']; k = min(1, lt / s['dur'])
-    z = 1.0 + 0.12 * (k if s['zoom_in'] else 1 - k)
-    cw, ch = int(BW / z), int(BH / z)
-    cx = (BW - cw) / 2 + s['pan'] * (BW - cw) / 2 * (k - 0.5); cy = (BH - ch) / 2
-    frame = s['bg'].crop((int(cx), int(cy), int(cx) + cw, int(cy) + ch)).resize((W, H), Image.BILINEAR).convert('RGBA')
-    frame.alpha_composite(s['static'])
-    deco = Image.new('RGBA', (W, H)); draw_particles(deco, t)
-    # chấm LIVE nhấp nháy cạnh logo
-    dd = ImageDraw.Draw(deco)
-    la = int(120 + 135 * (0.5 + 0.5 * math.sin(t * 5)))
-    lx0 = 54 + BRAND.width + 18
-    dd.ellipse([lx0, 92, lx0 + 22, 114], fill=(255, 60, 60, la))
-    dd.text((lx0 + 32, 84), 'LIVE', font=F_LABEL, fill=(255, 255, 255, 230))
-    frame.alpha_composite(deco)
-    a = min(1, lt / 0.4); off = int(60 * (1 - ease_out_back(a))) if a < 1 else 0
-    if s['kind'] in ('intro', 'outro'):
-        hd = sweep(s['head'], (lt - 0.3) / 1.0)
-        frame.alpha_composite(fade(hd, a), ((W - hd.width) // 2 if s['kind'] == 'outro' else 44, s['head_y'] + off))
-        if s['kind'] == 'intro':
-            y = LIST_Y
-            for i, r in enumerate(ROWS):
-                ap = min(1, max(0, (lt - 0.9 - 0.7 * i) / 0.35))
-                if ap > 0:
-                    dx = int(80 * (1 - ap))
-                    frame.alpha_composite(fade(NUMS[i], ap), (50 + dx, y + 4))
-                    frame.alpha_composite(fade(r, ap), (130 + dx, y))
-                y += r.height + GAP
+    if 'full' in s:                                   # mở đầu: đúng ảnh danh sách mẫu cũ, zoom rất nhẹ + vệt sáng
+        src = s['full']; z = 1.0 + 0.03 * k
+        cw, ch = int(src.width / z), int(src.height / z)
+        frame = src.crop(((src.width - cw) // 2, (src.height - ch) // 2, (src.width - cw) // 2 + cw, (src.height - ch) // 2 + ch)).resize((W, H), Image.BILINEAR).convert('RGBA')
+        ph = (lt % 3.6) / 1.4
+        if ph < 1:
+            band = sweep_band(W, H, ph, strength=45, width=110)
+            frame.alpha_composite(Image.merge('RGBA', (Image.new('L', (W, H), 255),) * 3 + (band,)))
     else:
-        lab, ti = s['label_img'], s['title_img']
-        ly = s['title_y'] - lab.height - 22
-        frame.alpha_composite(fade(lab, a), (64, ly + off))
-        frame.alpha_composite(fade(sweep(ti, (lt - 0.35) / 1.1), a), (54, s['title_y'] + off))
-        if s.get('next_img') and lt > s['dur'] - 3.2:
-            na = min(1, (lt - (s['dur'] - 3.2)) / 0.4)
-            ni = s['next_img']
-            frame.alpha_composite(fade(ni, na), (W - 40 - ni.width, TICK_Y - 70 - int(20 * (1 - na))))
+        frame = s['base'].copy()
+        frame.paste(hero_frame(s, k), (0, 0))
+        frame.alpha_composite(HERO_OVER, (0, 0))
+        if s['kind'] == 'story':
+            a = min(1, lt / 0.45); off = int(50 * (1 - ease_out_back(a))) if a < 1 else 0
+            frame.alpha_composite(fade(sweep(s['vi_img'], (lt - 0.4) / 1.1), a), (s['vi_pos'][0], s['vi_pos'][1] + off))
+            tg = s['tag_img']
+            frame.alpha_composite(fade(tg, a), (44, HERO_H - 30 - DATE_IMG.height - ED_IMG.height - PILL_BRAND.height - 10 - tg.height - 14))
+            if s.get('next_img') and lt > s['dur'] - 3.0:
+                na = min(1, (lt - (s['dur'] - 3.0)) / 0.4); ni = s['next_img']
+                frame.alpha_composite(fade(ni, na), (W - 40 - ni.width, SUB_Y - 140))
+    deco = Image.new('RGBA', (W, H)); dd = ImageDraw.Draw(deco)
+    draw_particles(dd, t, ymin=0 if 'full' in s else HERO_H + 10)
+    if 'full' not in s:
+        la = int(120 + 135 * (0.5 + 0.5 * math.sin(t * 5)))
+        lx0, ly0 = 44 + PILL_BRAND.width + 16, HERO_H - 30 - DATE_IMG.height - ED_IMG.height - PILL_BRAND.height - 10
+        dd.ellipse([lx0, ly0 + 8, lx0 + 18, ly0 + 26], fill=(255, 60, 60, la))
+        dd.text((lx0 + 26, ly0 + 2), 'LIVE', font=F_PILL, fill=(255, 255, 255, 235))
+    frame.alpha_composite(deco)
     draw_emojis(frame, s['emo'], lt)
-    # DÒNG PHỤ ĐỀ tiếng Anh theo lời đọc
+    # DÒNG LỜI (phụ đề) tiếng Anh theo giọng đọc
     la_ = lt - s['lead']
+    sy = 1812 if 'full' in s else SUB_Y
     for gi, grp in enumerate(s['subs']):
         nxt = s['subs'][gi + 1][0][0] if gi + 1 < len(s['subs']) else s['dur']
         if grp[0][0] - 0.05 <= la_ <= nxt:
@@ -588,16 +586,17 @@ for fi in range(NF):
                 if la_ >= w[0]:
                     wi = k2
             b = sub_img(s, gi, wi)
-            frame.alpha_composite(b, ((W - b.width) // 2, SUB_Y - b.height // 2))
+            frame.alpha_composite(b, ((W - b.width) // 2, sy - b.height // 2))
             break
     if HOST_VID:
         frame.alpha_composite(HOST_VID[fi % len(HOST_VID)], HOST_POS)
-    draw_ticker(frame, t)
+    if 'full' not in s:
+        draw_ticker(frame, t)
     d = ImageDraw.Draw(frame)
-    d.rounded_rectangle([54, 40, W - 54, 48], radius=4, fill=(255, 255, 255, 70))
-    d.rounded_rectangle([54, 40, 54 + int((W - 108) * t / TOTAL), 48], radius=4, fill=ACC + (255,))
+    d.rounded_rectangle([40, 24, W - 40, 30], radius=3, fill=(255, 255, 255, 70))
+    d.rounded_rectangle([40, 24, 40 + int((W - 80) * t / TOTAL), 30], radius=3, fill=ACC + (255,))
     rgb = frame.convert('RGB')
-    if thumb is None and s['kind'] == 'intro' and lt > 1.0 + 0.7 * N:
+    if thumb is None and s['kind'] == 'intro' and lt > 1.0:
         thumb = rgb.copy(); thumb.save(f'{OUT}/thumb.jpg', quality=90)
     enc.stdin.write(rgb.tobytes())
     if fi % (FPS * 15) == 0:
@@ -671,7 +670,7 @@ GV = 'https://graph.facebook.com/v23.0'
 
 
 def full_text():
-    out = [str(S.get('caption') or '').strip(), '', '🌍 ' + TH['name'] + ' – ' + DATE_TXT]
+    out = [str(S.get('caption') or '').strip(), '', '🌍 ' + ED_NAME + ' – ' + ED_DATE]
     for i, st in enumerate(stories):
         out += ['', f"{i + 1}. {st['headline']}", st['say'].strip()]
     return '\n'.join(out).strip().translate(_FIX)
@@ -704,7 +703,7 @@ else:
     files = {'source': open(final, 'rb')}
     if thumb is not None:
         files['thumb'] = open(f'{OUT}/thumb.jpg', 'rb')
-    title = f"{TH['name'].title()} – {DATE_TXT.title()}"
+    title = f"{ED_NAME} – {ED_DATE}"
     f = requests.post(f'https://graph-video.facebook.com/v23.0/{PAGE_ID}/videos', files=files,
                       data={'access_token': TOKEN, 'title': title, 'description': cap, 'published': 'true'}, timeout=900)
     log(f.status_code, f.text[:300]); f.raise_for_status(); vid_id = f.json().get('id')
@@ -727,7 +726,7 @@ if links:
 
 try:
     import youtube
-    yt_title = (S.get('title') or f"World News {TH['name'].title()} – {DATE_TXT.title()}")[:95]
+    yt_title = (S.get('title') or f"World News Bulletin – {NOW.strftime('%d %b %Y')}")[:95]
     tags = [t.lstrip('#') for t in re.findall(r'#\w+', S.get('caption', ''))] + ['world news', 'news briefing']
     youtube.upload(final, yt_title, (full_text() + ('\n\n' + links if links else '')).strip(), tags)
 except Exception as e:
