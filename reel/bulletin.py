@@ -378,7 +378,7 @@ except Exception as e:
     log('Không nạp được video người dẫn:', e); HOST_VID = None
 
 # ───────────────────────── 8) bố cục theo mẫu cũ ─────────────────────────
-HERO_H = 700
+HERO_H = 600                                   # ảnh đầu trang thấp hơn để 6 tin + dòng lời không bị che
 PILL_BRAND = pill('DẠO QUANH THẾ GIỚI', F_PILL, ACC + (255,), NAVY, radius=6)
 ED_IMG = text_block(ED_NAME, F_ED, 1000, shadow=True)
 DATE_IMG = text_block(ED_DATE, F_DATE, 600, color=(225, 232, 245))
@@ -427,23 +427,23 @@ def num_box(n, size, active):
 def mini_list(cur, y0):
     """Danh sách rút gọn các tin, tin đang đọc tô sáng (giống thẻ trong mẫu)."""
     layer = Image.new('RGBA', (W, H)); d = ImageDraw.Draw(layer)
-    rh, gap = 64, 12
+    rh, gap = 58, 10
     for k, st in enumerate(stories):
         y = y0 + k * (rh + gap)
         on = k == cur
         d.rounded_rectangle([40, y, W - 40, y + rh], radius=12, fill=(CARD if on else tuple(int(c * 0.8 + 6) for c in CARD)) + (255 if on else 150,))
         if on:
             d.rounded_rectangle([40, y, 50, y + rh], radius=5, fill=ACC + (255,))
-        layer.alpha_composite(num_box(k + 1, 44, on), (64, y + 10))
+        layer.alpha_composite(num_box(k + 1, 42, on), (62, y + 8))
         tb = text_block(st['vi'], F_ROW, 800 if st['flags'] else 860, color=(255, 255, 255) if on else (200, 210, 228), maxlines=1, lh=1.0)
-        layer.alpha_composite(tb, (118, y + 8))
+        layer.alpha_composite(tb, (116, y + 5))
         if st['flags']:
             fl = emoji_img(st['flags'][0], 40)
-            layer.alpha_composite(fl if on else fade(fl, 0.6), (W - 40 - 18 - 40, y + 12))
+            layer.alpha_composite(fl if on else fade(fl, 0.6), (W - 40 - 18 - 40, y + 9))
     return layer, y0 + N * (rh + gap)
 
 
-SUB_Y = 1700
+SUB_Y = 1690
 segs_static = []
 for si, s in enumerate(segs):
     s['zoom_in'] = si % 2 == 0
@@ -455,14 +455,14 @@ for si, s in enumerate(segs):
         vi = text_block(st['vi'], F_VI, 740, maxlines=3, lh=1.12)
         en = text_block(st['headline'], F_EN, 740, color=ACC, maxlines=2, lh=1.1)
         ch = max(190, vi.height + en.height + 56)
-        y0 = HERO_H + 40
+        y0 = HERO_H + 34
         d.rounded_rectangle([40, y0, W - 40, y0 + ch], radius=18, fill=CARD + (255,))
         base.alpha_composite(num_box(i + 1, 120, True), (64, y0 + 30))
         s['vi_img'], s['vi_pos'] = vi, (206, y0 + 22)
         base.alpha_composite(en, (206, y0 + 22 + vi.height + 6))
         tagp = pill(f"TIN {i + 1}/{N}  ·  {s['tag']}", F_PILL, ACC2 + (255,), NAVY)
         s['tag_img'] = tagp
-        ml, yend = mini_list(i, y0 + ch + 36)
+        ml, yend = mini_list(i, y0 + ch + 28)
         base.alpha_composite(ml)
         if s['source']:
             base.alpha_composite(text_block('Nguồn: ' + s['source'][:40], F_SMALL, 700, color=(170, 185, 210)), (36, yend + 2))
@@ -475,7 +475,9 @@ for si, s in enumerate(segs):
             s['next_img'] = pill('TIẾP THEO ▸ ' + (nx[:40] + ('…' if len(nx) > 40 else '')), F_SMALL, (0, 0, 0, 170), (255, 255, 255, 235))
     elif s['kind'] == 'intro':
         if LIST_PNG is not None:
-            s['full'] = cover(LIST_PNG, int(W * 1.03), int(H * 1.03))
+            _lp = cover(LIST_PNG, int(W * 1.03), int(H * 1.03))
+            _bgc = _lp.getpixel((_lp.width // 2, _lp.height - 6))
+            s['full'] = Image.new('RGB', _lp.size, _bgc); s['full'].paste(_lp, (0, -150))
         else:
             s['hero'] = hero_src(0)
             base = Image.new('RGBA', (W, H), NAVY + (255,)); d = ImageDraw.Draw(base)
