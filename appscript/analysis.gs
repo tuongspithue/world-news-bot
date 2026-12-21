@@ -53,19 +53,67 @@ function _analysisTrends() {
   return out.sort((a, b) => (b.geos.length - a.geos.length) || (b.traffic - a.traffic));
 }
 
+// Tín hiệu VIRAL: bài Wikipedia được xem nhiều nhất hôm qua + bài được bình chọn nhiều nhất hôm nay trên Reddit
+function _analysisViral() {
+  const out = { wiki: [], reddit: [] };
+  try {
+    const d = new Date(Date.now() - 30 * 3600000);
+    const ymd = Utilities.formatDate(d, 'UTC', 'yyyy/MM/dd');
+    const r = _httpGet('https://wikimedia.org/api/rest_v1/metrics/pageviews/top/en.wikipedia/all-access/' + ymd, 'application/json');
+    if (r && r.getResponseCode() === 200) {
+      const arts = ((JSON.parse(r.getContentText()).items || [])[0] || {}).articles || [];
+      out.wiki = arts.map(a => String(a.article || '').replace(/_/g, ' '))
+        .filter(t => t && !/^(Main Page|Special:|Wikipedia:|Portal:|File:|Help:|Talk:|Category:|Template:|XXX|Cleopatra|Search)/i.test(t) && !/^(\d{4}|List of|Deaths in)/i.test(t))
+        .slice(0, 40);
+    }
+  } catch (e) { _log('WARN', 'Phân tích: Wikipedia xem nhiều lỗi ' + String(e.message).substring(0, 60)); }
+  ['worldnews', 'news', 'science', 'technology'].forEach(sub => {
+    try {
+      const r = UrlFetchApp.fetch('https://www.reddit.com/r/' + sub + '/top/.rss?t=day&limit=15', { muteHttpExceptions: true,
+        headers: { 'User-Agent': 'Mozilla/5.0 (compatible; DQTG-bot/1.0; +https://facebook.com/warkaroundtheworld)' } });
+      if (r.getResponseCode() !== 200) return;
+      const xml = r.getContentText(), re = /<entry>[\s\S]*?<title>([\s\S]*?)<\/title>/g; let m;
+      while ((m = re.exec(xml))) { const t = _decodeEnt(m[1]).trim(); if (t.length > 20) out.reddit.push({ title: t, sub: sub }); }
+    } catch (e) {}
+  });
+  return out;
+}
+
+// Gộp Google Trends + tín hiệu viral: chủ đề xuất hiện ở nhiều tín hiệu được xếp trên
+function _analysisCandidates() {
+  const trends = _analysisTrends(), v = _analysisViral();
+  const words = s => String(s || '').toLowerCase().replace(/[^a-z0-9\u00C0-\u024F ]/g, ' ').split(/\s+/).filter(w => w.length > 3);
+  const has = (topic, text) => { const tw = words(topic); if (!tw.length) return false; const x = String(text).toLowerCase(); return tw.filter(w => x.indexOf(w) >= 0).length >= Math.min(2, tw.length); };
+  trends.forEach(t => {
+    t.signals = ['Google ' + t.geos.join('/')];
+    if (v.wiki.some(w => has(t.topic, w) || has(w, t.topic + ' ' + t.news.map(n => n.title).join(' ')))) t.signals.push('Wikipedia');
+    const rd = v.reddit.filter(r => has(t.topic, r.title));
+    if (rd.length) t.signals.push('Reddit');
+  });
+  // bài Reddit nổi bật chưa có trong Google Trends → thêm thành ứng viên (nguồn báo sẽ tìm qua Bing/Google News)
+  v.reddit.slice(0, 30).forEach(r => {
+    if (trends.some(t => has(t.topic, r.title))) return;
+    const wk = v.wiki.some(w => has(w, r.title));
+    trends.push({ topic: r.title.substring(0, 120), traffic: 0, geos: [], news: [], signals: ['Reddit r/' + r.sub].concat(wk ? ['Wikipedia'] : []) });
+  });
+  _log('INFO', 'Phân tích: ' + trends.length + ' ứng viên (Google Trends + viral: ' + v.wiki.length + ' Wikipedia, ' + v.reddit.length + ' Reddit)');
+  return trends.sort((a, b) => (b.signals.length - a.signals.length) || (b.geos.length - a.geos.length) || (b.traffic - a.traffic));
+}
+
 // AI chọn chủ đề có giá trị tin tức nhất (bỏ thể thao, giải trí, tin đời tư, tội phạm cá nhân)
 function _analysisPickTopics(trends) {
   const props = PropertiesService.getScriptProperties();
   let recent = [];
   try { recent = JSON.parse(props.getProperty('ANALYSIS_RECENT') || '[]'); } catch (e) {}
-  const list = trends.slice(0, 45).map((t, i) => i + '. ' + t.topic + ' [' + t.geos.join('/') + '] — ' +
+  const list = trends.slice(0, 50).map((t, i) => i + '. ' + t.topic + ' [' + (t.signals || ['Google ' + t.geos.join('/')]).join(' + ') + '] — ' +
     t.news.slice(0, 2).map(n => n.title).join(' | ').substring(0, 220)).join('\n');
   const prompt =
     'You are the editor of a serious but lively English-language world-news page.\n' +
-    'Below are topics people are searching for on Google right now, with headlines.\n' +
-    'Pick up to 5 topics (best first) that make a strong 2-minute explainer on world affairs, economy, ' +
-    'geopolitics, technology, science, climate or major public-interest events.\n' +
-    'EXCLUDE: sports results, celebrities, entertainment, lottery, weather of a single city, private persons, ' +
+    'Below are topics that are HOT right now: Google search trends, plus viral signals (most-read on Wikipedia, top-voted on Reddit). ' +
+    'Signals are shown in brackets; topics with several signals are the most viral.\n' +
+    'Pick up to 5 topics (best first) that are clearly trending or viral AND make a strong, fact-based 2-minute explainer ' +
+    '(world affairs, economy, technology, science, space, climate, health, major culture or sports moments with international interest). Prefer topics with 2+ signals.\n' +
+    'EXCLUDE: routine sports scores, celebrity gossip, lottery, weather of a single city, private persons, ' +
     'single crimes/accidents, deaths of individuals, anything graphic, and vague one-word trends you cannot tie to one clear news story.\n' +
     'The query must name the specific story (people/places/organisations), e.g. "Spain election Vox coalition".\n' +
     'Avoid topics too similar to these recent ones: ' + (recent.join('; ') || '(none)') + '\n\n' + list +
@@ -206,8 +254,8 @@ function _analysisPrompt(t, src, fix) {
 
 function _makeAnalysis(publish) {
   const T0 = Date.now(), deadline = T0 + 250000;
-  const trends = _analysisTrends();
-  if (!trends.length) throw new Error('không đọc được Google Trends');
+  const trends = _analysisCandidates();
+  if (!trends.length) throw new Error('không đọc được Google Trends / tín hiệu viral');
   const picks = _analysisPickTopics(trends);
   let topic = null, src = [], best = null;
   const news = a => a.filter(x => x.kind !== 'background').length;
@@ -215,7 +263,7 @@ function _makeAnalysis(publish) {
     let got = _analysisSources(picks[i], deadline).map(x => Object.assign(x, { kind: 'news' }));
     const n0 = got.length;
     if (news(got) < 3) got = _analysisSupplement(picks[i], got, deadline);   // chỉ có 1–2 bài: tự tìm thêm
-    _log('INFO', 'Phân tích: chủ đề "' + picks[i].topic + '" có ' + n0 + ' bài báo' + (got.length > n0 ? ', bổ sung thành ' + got.length +
+    _log('INFO', 'Phân tích: chủ đề "' + picks[i].topic + '" [' + (picks[i].signals || []).join(' + ') + '] có ' + n0 + ' bài báo' + (got.length > n0 ? ', bổ sung thành ' + got.length +
       ' nguồn (' + got.filter(x => x.kind === 'history').length + ' lịch sử, ' + got.filter(x => x.kind === 'background').length + ' Wikipedia)' : ''));
     if (news(got) >= 3) { topic = picks[i]; src = got; break; }
     if (news(got) >= 2 && (!best || news(got) > news(best.src))) best = { t: picks[i], src: got };
