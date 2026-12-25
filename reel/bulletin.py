@@ -56,7 +56,7 @@ LANG = (S.get('lang') or 'en').lower()          # toàn bộ chữ trên video b
 EN_ED = {'morning': 'MORNING', 'noon': 'MIDDAY', 'evening': 'EVENING'}.get(ED, 'EVENING')
 ED_NAME = (S.get('ed_name') or ('BẢN TIN THẾ GIỚI ' + TH['vi'])).upper() if LANG == 'vi' else EN_ED + ' BRIEFING'
 ED_DATE = (S.get('ed_date') or NOW.strftime('%d/%m/%Y')) if LANG == 'vi' else NOW.strftime('%A, %d %B %Y')
-BRAND = S.get('brand') or ('DẠO QUANH THẾ GIỚI' if LANG == 'vi' else 'AROUND THE WORLD')
+BRAND = S.get('brand') or ('DẠO QUANH THẾ GIỚI' if LANG == 'vi' else 'WALK AROUND THE WORLD')
 
 # ───────────────────────── 1) đoạn kịch bản ─────────────────────────
 stories = [s for s in (S.get('stories') or []) if str(s.get('say', '')).strip() and str(s.get('headline', '')).strip()]
