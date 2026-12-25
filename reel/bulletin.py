@@ -52,8 +52,11 @@ THEMES = {   # chỉ đổi sắc độ navy, màu phụ và hiệu ứng hạt 
 }
 TH = THEMES.get(ED, THEMES['evening'])
 NAVY, CARD, ACC, ACC2 = TH['navy'], TH['card'], ORANGE, TH['acc2']
-ED_NAME = (S.get('ed_name') or ('BẢN TIN THẾ GIỚI ' + TH['vi'])).upper()
-ED_DATE = S.get('ed_date') or NOW.strftime('%d/%m/%Y')
+LANG = (S.get('lang') or 'en').lower()          # toàn bộ chữ trên video bằng tiếng Anh (lang='vi' để dùng lại tiếng Việt)
+EN_ED = {'morning': 'MORNING', 'noon': 'MIDDAY', 'evening': 'EVENING'}.get(ED, 'EVENING')
+ED_NAME = (S.get('ed_name') or ('BẢN TIN THẾ GIỚI ' + TH['vi'])).upper() if LANG == 'vi' else EN_ED + ' BRIEFING'
+ED_DATE = (S.get('ed_date') or NOW.strftime('%d/%m/%Y')) if LANG == 'vi' else NOW.strftime('%A, %d %B %Y')
+BRAND = S.get('brand') or ('DẠO QUANH THẾ GIỚI' if LANG == 'vi' else 'AROUND THE WORLD')
 
 # ───────────────────────── 1) đoạn kịch bản ─────────────────────────
 stories = [s for s in (S.get('stories') or []) if str(s.get('say', '')).strip() and str(s.get('headline', '')).strip()]
@@ -62,7 +65,7 @@ if len(stories) < 2:
 N = len(stories)
 import countries
 for st in stories:
-    st['vi'] = (st.get('vi') or st['headline']).strip()
+    st['vi'] = ((st.get('vi') if LANG == 'vi' else '') or st['headline']).strip()
     cc = [c for c in (st.get('countries') or []) if isinstance(c, str) and len(c) == 2]
     st['flags'] = [countries.flag_emoji(c) for c in (cc or countries.detect(st['headline'] + ' . ' + st['say'], 3))][:3]
 segs = [{'kind': 'intro', 'say': S.get('intro') or f"{TH['greet']}! Here are the top {N} world stories right now.", 'emoji': []}]
@@ -146,7 +149,7 @@ log('Ảnh dùng được:', len(IMGS), '/', N)
 
 # ảnh danh sách bản tin (đúng mẫu đang dùng, dựng bằng Slides trong Apps Script)
 LIST_PNG = None
-_lp = str(P.get('list_png') or S.get('list_png') or '').strip()
+_lp = str(P.get('list_png') or S.get('list_png') or '').strip() if LANG == 'vi' else ''   # ảnh danh sách (Slides) đang là tiếng Việt
 if _lp:
     try:
         src = _lp if (OFFLINE and os.path.exists(_lp)) else f'https://drive.usercontent.google.com/download?id={_lp}&export=download&confirm=t'
@@ -379,7 +382,7 @@ except Exception as e:
 
 # ───────────────────────── 8) bố cục theo mẫu cũ ─────────────────────────
 HERO_H = 600                                   # ảnh đầu trang thấp hơn để 6 tin + dòng lời không bị che
-PILL_BRAND = pill('DẠO QUANH THẾ GIỚI', F_PILL, ACC + (255,), NAVY, radius=6)
+PILL_BRAND = pill(BRAND, F_PILL, ACC + (255,), NAVY, radius=6)
 ED_IMG = text_block(ED_NAME, F_ED, 1000, shadow=True)
 DATE_IMG = text_block(ED_DATE, F_DATE, 600, color=(225, 232, 245))
 
@@ -453,26 +456,26 @@ for si, s in enumerate(segs):
         base = Image.new('RGBA', (W, H), NAVY + (255,)); d = ImageDraw.Draw(base)
         d.rectangle([0, HERO_H, W, HERO_H + 6], fill=ACC + (255,))
         vi = text_block(st['vi'], F_VI, 740, maxlines=3, lh=1.12)
-        en = text_block(st['headline'], F_EN, 740, color=ACC, maxlines=2, lh=1.1)
+        en = text_block(st['headline'] if LANG == 'vi' else (st.get('source') or ''), F_EN, 740, color=ACC, maxlines=2, lh=1.1)
         ch = max(190, vi.height + en.height + 56)
         y0 = HERO_H + 34
         d.rounded_rectangle([40, y0, W - 40, y0 + ch], radius=18, fill=CARD + (255,))
         base.alpha_composite(num_box(i + 1, 120, True), (64, y0 + 30))
         s['vi_img'], s['vi_pos'] = vi, (206, y0 + 22)
         base.alpha_composite(en, (206, y0 + 22 + vi.height + 6))
-        tagp = pill(f"TIN {i + 1}/{N}  ·  {s['tag']}", F_PILL, ACC2 + (255,), NAVY)
+        tagp = pill(f"{'TIN' if LANG == 'vi' else 'STORY'} {i + 1}/{N}  ·  {s['tag']}", F_PILL, ACC2 + (255,), NAVY)
         s['tag_img'] = tagp
         ml, yend = mini_list(i, y0 + ch + 28)
         base.alpha_composite(ml)
         if s['source']:
-            base.alpha_composite(text_block('Nguồn: ' + s['source'][:40], F_SMALL, 700, color=(170, 185, 210)), (36, yend + 2))
+            base.alpha_composite(text_block(('Nguồn: ' if LANG == 'vi' else 'Source: ') + s['source'][:40], F_SMALL, 700, color=(170, 185, 210)), (36, yend + 2))
         s['base'] = base
         s['emo'] = [{'e': e, 'x': [985, 540][k], 'y': [y0 + ch - 50, 330][k], 'size': [86, 150][k], 'delay': 0.4 + 0.6 * k,
                      'fx': rnd.choice(['bob', 'wiggle', 'pulse']), 'ph': rnd.random() * 6.28} for k, e in enumerate(s['emoji'][:2])]
         s['flags'] = st['flags']
         if i + 1 < N:
             nx = stories[i + 1]['vi']
-            s['next_img'] = pill('TIẾP THEO ▸ ' + (nx[:40] + ('…' if len(nx) > 40 else '')), F_SMALL, (0, 0, 0, 170), (255, 255, 255, 235))
+            s['next_img'] = pill(('TIẾP THEO ▸ ' if LANG == 'vi' else 'UP NEXT ▸ ') + (nx[:40] + ('…' if len(nx) > 40 else '')), F_SMALL, (0, 0, 0, 170), (255, 255, 255, 235))
     elif s['kind'] == 'intro':
         if LIST_PNG is not None:
             _lp = cover(LIST_PNG, int(W * 1.03), int(H * 1.03))
@@ -484,27 +487,27 @@ for si, s in enumerate(segs):
             d.rectangle([0, HERO_H, W, HERO_H + 6], fill=ACC + (255,))
             rows = Image.new('RGBA', (W, H)); y = HERO_H + 40
             for k, st in enumerate(stories):
-                tb = text_block(st['vi'], F_VI if N <= 4 else FONT('BeVietnamPro-Bold', 40), 800, maxlines=2)
-                hgt = max(110, tb.height + 30)
+                tb = text_block(st['vi'], FONT('BeVietnamPro-Bold', 40 if N <= 4 else 32), 800, maxlines=2)
+                hgt = max(96, tb.height + 24)
                 d.rounded_rectangle([40, y, W - 40, y + hgt], radius=16, fill=CARD + (255,))
                 base.alpha_composite(num_box(k + 1, 84, k == 0), (60, y + (hgt - 84) // 2))
                 base.alpha_composite(tb, (164, y + (hgt - tb.height) // 2))
-                y += hgt + 16
+                y += hgt + 12
             s['base'] = base
         s['emo'] = []
     else:
         s['hero'] = hero_src(0)
         base = Image.new('RGBA', (W, H), NAVY + (255,)); d = ImageDraw.Draw(base)
         d.rectangle([0, HERO_H, W, HERO_H + 6], fill=ACC + (255,))
-        t1 = text_block('CẢM ƠN BẠN ĐÃ THEO DÕI' if not SHORT else 'XEM ĐẦY ĐỦ BẢN TIN TRÊN TRANG', F_BIG, 980, align='center', lh=1.1)
+        t1 = text_block(('CẢM ƠN BẠN ĐÃ THEO DÕI' if not SHORT else 'XEM ĐẦY ĐỦ BẢN TIN TRÊN TRANG') if LANG == 'vi' else ('THANKS FOR WATCHING' if not SHORT else 'FULL BULLETIN ON OUR PAGE'), F_BIG, 980, align='center', lh=1.1)
         base.alpha_composite(t1, ((W - t1.width) // 2, 840))
-        t2 = text_block("Thanks for watching!" if not SHORT else 'Full bulletin on our page', F_EN, 900, align='center', color=ACC)
+        t2 = text_block(("Thanks for watching!" if not SHORT else 'Full bulletin on our page') if LANG == 'vi' else ('See you in the next briefing!' if not SHORT else 'Follow for daily world news'), F_EN, 900, align='center', color=ACC)
         yy = 840 + t1.height + 10
         base.alpha_composite(t2, ((W - t2.width) // 2, yy))
         d.rectangle([W // 2 - 70, yy + 90, W // 2 + 70, yy + 96], fill=ACC + (255,))
-        t3 = text_block('Đọc chi tiết từng tin trên trang Dạo quanh thế giới', F_ROW, 980, align='center', color=ACC)
+        t3 = text_block('Đọc chi tiết từng tin trên trang Dạo quanh thế giới' if LANG == 'vi' else 'Follow for a world briefing every morning & evening', F_ROW, 980, align='center', color=ACC)
         base.alpha_composite(t3, ((W - t3.width) // 2, yy + 120))
-        t4 = text_block('facebook.com/warkaroundtheworld  ·  Nguồn tin ở bình luận đầu tiên', F_SMALL, 980, align='center', color=(200, 210, 228))
+        t4 = text_block('facebook.com/warkaroundtheworld  ·  ' + ('Nguồn tin ở bình luận đầu tiên' if LANG == 'vi' else 'Sources in the first comment'), F_SMALL, 980, align='center', color=(200, 210, 228))
         base.alpha_composite(t4, ((W - t4.width) // 2, yy + 175))
         s['base'] = base
         s['emo'] = [{'e': '👍', 'x': 540, 'y': 360, 'size': 170, 'delay': 0.4, 'fx': 'pulse', 'ph': 0}]
@@ -688,6 +691,19 @@ GV = 'https://graph.facebook.com/v23.0'
 
 
 def full_text():
+    if LANG != 'vi':
+        tags = ['#WorldNews', '#NewsBriefing', '#DailyNews']
+        for st in stories:
+            for f in (st.get('flags') or [])[:1]:
+                pass
+            t = '#' + re.sub(r'[^A-Za-z0-9]', '', str(st.get('tag') or '').title())
+            if len(t) > 3 and t not in tags:
+                tags.append(t)
+        out = ['🌍 ' + ED_NAME.title() + ' – ' + ED_DATE]
+        for i, st in enumerate(stories):
+            out += ['', f"{i + 1}. {st['headline']}", st['say'].strip()]
+        out += ['', '🔗 Sources are in the first comment. Follow for a world briefing every morning & evening!', '', ' '.join(tags[:10])]
+        return '\n'.join(out).strip().translate(_FIX)
     out = [str(S.get('caption') or '').strip(), '', '🌍 ' + ED_NAME + ' – ' + ED_DATE]
     for i, st in enumerate(stories):
         out += ['', f"{i + 1}. {st['headline']}", st['say'].strip()]
@@ -733,6 +749,10 @@ for _ in range(18):
     time.sleep(10)
 
 links = str(S.get('links') or '').strip()
+if LANG != 'vi':
+    links = '\n\n'.join(f"{i + 1}. {st['headline']}" + (f" ({st['source']})" if st.get('source') else '') + (f"\n{st['page']}" if st.get('page') else '')
+                          for i, st in enumerate(stories))
+    links = ('🔗 Sources:\n\n' + links) if links else ''
 if links:
     for target in dict.fromkeys([post_id, f'{PAGE_ID}_{vid_id}', vid_id]):
         if not target:
