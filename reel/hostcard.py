@@ -24,6 +24,8 @@ def host_path(voice):
 
 
 def ai_pill(scale=1.0):
+    if os.environ.get('SHOW_AI_LABEL') != '1':      # mặc định TẮT nhãn: video người dẫn là người thật
+        return Image.new('RGBA', (2, 2))
     try:
         f = ImageFont.truetype(os.path.join(HERE, 'fonts', 'Poppins-Bold.ttf'), int(20 * scale))
     except Exception:
